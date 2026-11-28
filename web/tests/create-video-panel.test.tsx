@@ -622,16 +622,21 @@ describe("CreateVideoPanel", () => {
     expect(screen.getByText("created-video_content1_0001-audio.mp3 · active")).toBeInTheDocument();
   });
 
-  it("shows uploaded source image and audio in current Rendered LTX params", async () => {
+  it.each([false, true])("shows current LTX params with explicit dimension bindings: %s", async (explicitBindings) => {
     const originalImage = mediaAsset("image-old", "source_image", "old-source.png");
     const uploadedImage = { ...mediaAsset("image-new", "source_image", "created-video_0001.png"), generation_metadata: { source: "upload", original_filename: "new-source.png" } };
     const originalAudio = { ...mediaAsset("audio-old", "audio", "old-audio.mp3"), generation_metadata: { source: "upload", duration_seconds: 8 } };
     const uploadedAudio = { ...mediaAsset("audio-new", "audio", "created-video_0001.mp3"), generation_metadata: { source: "upload", duration_seconds: 11, original_filename: "new-audio.mp3" } };
     const workflow = workflowTemplate();
-    const sizedWorkflow = { ...workflow, workflow_json: {
+    const bindings = explicitBindings ? ["width", "height"].map((key) => ({
+      semantic_key: key, node_id: key, input_name: "value", value_type: "integer",
+    })) : [];
+    const sizedWorkflow = { ...workflow, bindings, workflow_json: {
       ...workflow.workflow_json,
       imageResize: { class_type: "ImageScale", inputs: { width: 640, height: 480 } },
-      video: { class_type: "EmptyLTXVLatentVideo", inputs: { width: ["width", 0], height: ["height", 0] } },
+      video: { class_type: "EmptyLTXVLatentVideo", inputs: { width: ["halfWidth", 1], height: ["halfHeight", 1] } },
+      halfWidth: { class_type: "ComfyMathExpression", inputs: { "values.a": ["width", 0], expression: "a/2" } },
+      halfHeight: { class_type: "ComfyMathExpression", inputs: { "values.a": ["height", 0], expression: "a/2" } },
       width: { class_type: "PrimitiveInt", _meta: { title: "Width" }, inputs: { value: 768 } },
       height: { class_type: "PrimitiveInt", _meta: { title: "Height" }, inputs: { value: 512 } },
     } };
@@ -680,9 +685,10 @@ describe("CreateVideoPanel", () => {
     await waitFor(() => expect(savedOverrides).toContainEqual(expect.objectContaining({ duration: 12 })));
     const resolution = await screen.findByLabelText("Resolution preset");
     expect(within(resolution).getByRole("option", { name: "Workflow default (768 × 512)" })).toBeInTheDocument();
-    fireEvent.change(resolution, { target: { value: "512x288" } });
+    expect(within(resolution).queryByRole("option", { name: "512 × 288" })).not.toBeInTheDocument();
+    fireEvent.change(resolution, { target: { value: "1024x576" } });
     fireEvent.change(screen.getByLabelText("Aspect ratio"), { target: { value: "9:16" } });
-    expect(resolution).toHaveValue("288x512");
+    expect(resolution).toHaveValue("576x1024");
     expect(within(resolution).getByRole("option", { name: "576 × 1024" })).toBeInTheDocument();
     expect(within(resolution).queryByRole("option", { name: "1024 × 576" })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Rendered LTX params" }));
@@ -692,13 +698,13 @@ describe("CreateVideoPanel", () => {
     expect(within(paramsDialog).getByText("new-audio.mp3")).toBeVisible();
     expect(within(paramsDialog).getByText("Elena says Saved script")).toBeVisible();
     expect(within(paramsDialog).getByText("12")).toBeVisible();
-    expect(within(paramsDialog).getByText("Width").closest("article")).toHaveTextContent("288");
-    expect(within(paramsDialog).getByText("Height").closest("article")).toHaveTextContent("512");
+    expect(within(paramsDialog).getByText("Width").closest("article")).toHaveTextContent("576");
+    expect(within(paramsDialog).getByText("Height").closest("article")).toHaveTextContent("1024");
     expect(within(paramsDialog).getByText("width.value")).toBeVisible();
     expect(within(paramsDialog).getByText("height.value")).toBeVisible();
     fireEvent.click(within(paramsDialog).getByRole("button", { name: "Close rendered LTX params" }));
     fireEvent.click(screen.getByRole("button", { name: "Save LTX controls" }));
-    await waitFor(() => expect(savedOverrides).toContainEqual(expect.objectContaining({ width: 288, height: 512 })));
+    await waitFor(() => expect(savedOverrides).toContainEqual(expect.objectContaining({ width: 576, height: 1024 })));
   });
 
   it("updates LTX duration to selected audio duration plus one second", async () => {
