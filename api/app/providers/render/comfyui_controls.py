@@ -241,20 +241,45 @@ def _video_dimensions(
             return None
         node_id, inputs = latents[0]
         value = inputs.get(name)
+        if not isinstance(value, list):
+            return candidates.get((node_id, name))
+        linked_node = _output_node(workflow, value, 1)
+        if linked_node and linked_node.get("class_type") == "ComfyMathExpression":
+            math_inputs = linked_node.get("inputs")
+            if (
+                not isinstance(math_inputs, dict)
+                or math_inputs.get("expression") != "a/2"
+            ):
+                return None
+            value = math_inputs.get("values.a")
+        source_node = _output_node(workflow, value, 0)
         if (
             isinstance(value, list)
-            and len(value) == 2
-            and value[1] == 0
-            and isinstance(value[0], str)
+            and source_node
+            and source_node.get("class_type") == "PrimitiveInt"
         ):
-            source = candidates.get((value[0], "value"))
-            return source if source and source.class_type == "PrimitiveInt" else None
-        return candidates.get((node_id, name))
+            return candidates.get((value[0], "value"))
+        return None
 
     width, height = dimension("width"), dimension("height")
     if width is None or height is None or width == height:
         return None, None
     return width, height
+
+
+def _output_node(
+    workflow: dict[str, object], link: object, output: int
+) -> dict[str, object] | None:
+    if (
+        isinstance(link, list)
+        and len(link) == 2
+        and isinstance(link[0], str)
+        and type(link[1]) is int
+        and link[1] == output
+    ):
+        node = workflow.get(link[0])
+        return node if isinstance(node, dict) else None
+    return None
 
 
 def _numeric_field(

@@ -438,7 +438,10 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
   const workflowSize = useMemo(() => selectedWorkflow && !minimaxImageSize(selectedWorkflow) ? workflowVideoSize(selectedWorkflow) : null, [selectedWorkflow]);
   const videoSize = videoSizeOverride ?? workflowSize;
   const aspectRatio = videoSize && videoSize.height > videoSize.width ? "9:16" : "16:9";
-  const resolutionPresets = VIDEO_RESOLUTION_PRESETS[aspectRatio];
+  const sizeMultiple = workflowSize?.multiple ?? 32;
+  const resolutionPresets = VIDEO_RESOLUTION_PRESETS[aspectRatio].filter(
+    ([width, height]) => width % sizeMultiple === 0 && height % sizeMultiple === 0,
+  );
   const selectedResolution = videoSizeOverride ? `${videoSizeOverride.width}x${videoSizeOverride.height}` : "";
   const firstProfile = renderProfiles.find((profile) => profile.id === renderProfileId);
   const selectedAudioAsset = currentJob?.audio_assets?.find((asset) => asset.id === selectedAudioAssetId) ?? defaultRenderAudioAsset(currentJob);
@@ -1173,9 +1176,12 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
             {workflowSize && <>
               <label className="field-label">Aspect ratio<select value={aspectRatio} onChange={(event) => {
                 const ratio = event.target.value as VideoAspectRatio;
-                const index = resolutionPresets.findIndex(([width, height]) => `${width}x${height}` === selectedResolution);
-                const [width, height] = VIDEO_RESOLUTION_PRESETS[ratio][index < 0 ? 1 : index];
-                setVideoSizeOverride({ width, height });
+                const preset = resolutionPresets.find(([width, height]) => `${width}x${height}` === selectedResolution) ?? [1024, 576];
+                const shortSide = Math.min(...preset);
+                const longSide = Math.max(...preset);
+                setVideoSizeOverride(ratio === "9:16"
+                  ? { width: shortSide, height: longSide }
+                  : { width: longSide, height: shortSide });
               }}>{Object.keys(VIDEO_RESOLUTION_PRESETS).map((ratio) => <option key={ratio}>{ratio}</option>)}</select></label>
               <label className="field-label">Resolution preset<select value={selectedResolution} onChange={(event) => {
                 const preset = resolutionPresets.find(([width, height]) => `${width}x${height}` === event.target.value);

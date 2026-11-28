@@ -71,29 +71,48 @@ function videoDimensionFields(workflow: WorkflowTemplate, items: Field[]) {
       : []
   ));
 
+  function outputNode(value: unknown, output: number) {
+    if (!Array.isArray(value) || value.length !== 2 || value[1] !== output || typeof value[0] !== "string") return undefined;
+    const node = workflow.workflow_json[value[0]];
+    return isRecord(node) ? { id: value[0], node } : undefined;
+  }
+
   function dimension(name: "width" | "height") {
     const binding = workflow.bindings.find((item) => item.semantic_key === name);
-    if (binding) return candidates.find((field) => field.node_id === binding.node_id && field.input_name === binding.input_name);
+    if (binding) {
+      const field = candidates.find((field) => field.node_id === binding.node_id && field.input_name === binding.input_name);
+      return field && { field, multiple: 32 };
+    }
 
     if (latents.length !== 1) return undefined;
     const [{ id, inputs }] = latents;
     const value = inputs[name];
-    if (Array.isArray(value) && value.length === 2 && value[1] === 0 && typeof value[0] === "string") {
-      return candidates.find((field) => field.node_id === value[0] && field.input_name === "value" && field.classType === "PrimitiveInt");
+    if (!Array.isArray(value)) {
+      const field = candidates.find((field) => field.node_id === id && field.input_name === name);
+      return field && { field, multiple: 32 };
     }
-    return candidates.find((field) => field.node_id === id && field.input_name === name);
+
+    const mathNode = outputNode(value, 1)?.node;
+    const mathInputs = mathNode?.class_type === "ComfyMathExpression" && isRecord(mathNode.inputs) ? mathNode.inputs : undefined;
+    if (mathInputs && mathInputs.expression !== "a/2") return undefined;
+    const source = outputNode(mathInputs ? mathInputs["values.a"] : value, 0);
+    if (source?.node.class_type !== "PrimitiveInt") return undefined;
+    const field = candidates.find((field) => field.node_id === source.id && field.input_name === "value");
+    return field && { field, multiple: mathInputs ? 64 : 32 };
   }
 
   const width = dimension("width");
   const height = dimension("height");
-  return width && height && width !== height ? { width, height } : null;
+  return width && height && width.field !== height.field ? { width, height } : null;
 }
 
 export function workflowVideoSize(workflow: WorkflowTemplate) {
   const dimensions = videoDimensionFields(workflow, fields(workflow));
-  const width = dimensions?.width.value;
-  const height = dimensions?.height.value;
-  return typeof width === "number" && typeof height === "number" ? { width, height } : null;
+  const width = dimensions?.width.field.value;
+  const height = dimensions?.height.field.value;
+  return dimensions && typeof width === "number" && typeof height === "number"
+    ? { width, height, multiple: Math.max(dimensions.width.multiple, dimensions.height.multiple) }
+    : null;
 }
 
 function first(items: Field[], predicate: (field: Field) => boolean): Field | undefined {
@@ -150,8 +169,8 @@ export function previewLtxRenderControls(workflow: WorkflowTemplate, job: Job): 
     ["FPS", first(items, (field) => numeric(field) && (/^frame rate$/i.test(field.title.trim()) || /^fps$/i.test(field.input_name)))],
     ["Duration", first(items, (field) => numeric(field) && (/duration/i.test(field.title) || /^duration$/i.test(field.input_name)))],
     ["Seed", primarySeedField(workflow, items)],
-    ["Width", dimensions?.width],
-    ["Height", dimensions?.height],
+    ["Width", dimensions?.width.field],
+    ["Height", dimensions?.height.field],
   ];
   const rendered = controls.flatMap(([label, field]) => {
     if (!field) return [];

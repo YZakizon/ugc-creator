@@ -72,8 +72,9 @@ async def test_comfyui_submit_status_and_outputs() -> None:
     assert content_type == "video/mp4"
 
 
-def test_resolution_overrides_bind_to_dimension_controls() -> None:
-    workflow = {
+@pytest.mark.parametrize("half_resolution", [False, True])
+def test_resolution_overrides_bind_to_dimension_controls(half_resolution: bool) -> None:
+    workflow: dict[str, object] = {
         "image_resize": {
             "class_type": "ImageScale",
             "inputs": {"width": 640, "height": 480},
@@ -93,19 +94,34 @@ def test_resolution_overrides_bind_to_dimension_controls() -> None:
             "inputs": {"width": ["width", 0], "height": ["height", 0]},
         },
     }
-    values = OnDemandRenderOverrides(width=288, height=512).compact()
+    if half_resolution:
+        for name in ("width", "height"):
+            workflow[f"{name}_math"] = {
+                "class_type": "ComfyMathExpression",
+                "inputs": {"values.a": [name, 0], "expression": "a/2"},
+            }
+        workflow["video"] = {
+            "class_type": "EmptyLTXVLatentVideo",
+            "inputs": {"width": ["width_math", 1], "height": ["height_math", 1]},
+        }
+    width, height = (576, 1024) if half_resolution else (288, 512)
+    values = OnDemandRenderOverrides(width=width, height=height).compact()
     prepared = prepare_workflow(workflow, inferred_ltx_bindings(workflow, []), values)
 
     assert [
         (control["label"], control["value"])
         for control in rendered_ltx_controls(prepared)
     ] == [
-        ("Width", 288),
-        ("Height", 512),
+        ("Width", width),
+        ("Height", height),
     ]
     assert prepared["image_resize"] == workflow["image_resize"]
     assert prepared["video"] == workflow["video"]
-    assert workflow["width"]["inputs"] == {"value": 768}
+    assert workflow["width"] == {
+        "class_type": "PrimitiveInt",
+        "_meta": {"title": "Width"},
+        "inputs": {"value": 768},
+    }
 
 
 def test_resolution_is_not_inferred_for_image_only_workflows() -> None:
