@@ -77,13 +77,7 @@ function videoDimensionFields(workflow: WorkflowTemplate, items: Field[]) {
     return isRecord(node) ? { id: value[0], node } : undefined;
   }
 
-  function dimension(name: "width" | "height") {
-    const binding = workflow.bindings.find((item) => item.semantic_key === name);
-    if (binding) {
-      const field = candidates.find((field) => field.node_id === binding.node_id && field.input_name === binding.input_name);
-      return field && { field, multiple: 32 };
-    }
-
+  function inferredDimension(name: "width" | "height") {
     if (latents.length !== 1) return undefined;
     const [{ id, inputs }] = latents;
     const value = inputs[name];
@@ -99,6 +93,14 @@ function videoDimensionFields(workflow: WorkflowTemplate, items: Field[]) {
     if (source?.node.class_type !== "PrimitiveInt") return undefined;
     const field = candidates.find((field) => field.node_id === source.id && field.input_name === "value");
     return field && { field, multiple: mathInputs ? 64 : 32 };
+  }
+
+  function dimension(name: "width" | "height") {
+    const inferred = inferredDimension(name);
+    const binding = workflow.bindings.find((item) => item.semantic_key === name);
+    if (!binding) return inferred;
+    const field = candidates.find((field) => field.node_id === binding.node_id && field.input_name === binding.input_name);
+    return field && { field, multiple: inferred && inferred.field === field ? inferred.multiple : 32 };
   }
 
   const width = dimension("width");

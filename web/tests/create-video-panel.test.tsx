@@ -622,13 +622,16 @@ describe("CreateVideoPanel", () => {
     expect(screen.getByText("created-video_content1_0001-audio.mp3 · active")).toBeInTheDocument();
   });
 
-  it("shows uploaded source image and audio in current Rendered LTX params", async () => {
+  it.each([false, true])("shows current LTX params with explicit dimension bindings: %s", async (explicitBindings) => {
     const originalImage = mediaAsset("image-old", "source_image", "old-source.png");
     const uploadedImage = { ...mediaAsset("image-new", "source_image", "created-video_0001.png"), generation_metadata: { source: "upload", original_filename: "new-source.png" } };
     const originalAudio = { ...mediaAsset("audio-old", "audio", "old-audio.mp3"), generation_metadata: { source: "upload", duration_seconds: 8 } };
     const uploadedAudio = { ...mediaAsset("audio-new", "audio", "created-video_0001.mp3"), generation_metadata: { source: "upload", duration_seconds: 11, original_filename: "new-audio.mp3" } };
     const workflow = workflowTemplate();
-    const sizedWorkflow = { ...workflow, workflow_json: {
+    const bindings = explicitBindings ? ["width", "height"].map((key) => ({
+      semantic_key: key, node_id: key, input_name: "value", value_type: "integer",
+    })) : [];
+    const sizedWorkflow = { ...workflow, bindings, workflow_json: {
       ...workflow.workflow_json,
       imageResize: { class_type: "ImageScale", inputs: { width: 640, height: 480 } },
       video: { class_type: "EmptyLTXVLatentVideo", inputs: { width: ["halfWidth", 1], height: ["halfHeight", 1] } },
