@@ -749,6 +749,7 @@ export type VideoPostProcessingEdit = {
   thumbnail_prompt: string;
   thumbnail_title: string | null;
   thumbnail_template: "custom" | "bold" | "editorial" | "cinematic" | "minimal" | "split" | "lifestyle" | "banner" | "amanda_banner" | "amanda_panel";
+  thumbnail_orientation: "auto" | "landscape" | "portrait";
   thumbnail_color: "preserve" | "bright" | "warm" | "studio";
   selected_thumbnail_id: string | null;
 };
@@ -756,7 +757,7 @@ export type VideoPostProcessingEdit = {
 export type VideoPostProcessing = VideoPostProcessingEdit & {
   saved: boolean;
   thumbnail_url: string | null;
-  thumbnails: Array<{ id: string; url: string }>;
+  thumbnails: Array<{ id: string; url: string; filename?: string | null }>;
   thumbnail_status: "queued" | "generating" | "completed" | "failed" | null;
   thumbnail_error: string | null;
 };
@@ -810,10 +811,10 @@ export async function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export async function uploadVideoThumbnail(assetId: string, file: File) {
+export async function uploadVideoThumbnail(assetId: string, file: File, orientation: VideoPostProcessingEdit["thumbnail_orientation"]) {
   if (file.size > 8 * 1024 * 1024) throw new Error("Choose an image under 8 MB.");
   return request<VideoPostProcessing>(`/api/v1/assets/${assetId}/thumbnail/upload`, {
     method: "POST",
-    body: JSON.stringify({ content_type: file.type, content_base64: await fileToBase64(file) }),
+    body: JSON.stringify({ filename: file.name, thumbnail_orientation: orientation, content_type: file.type, content_base64: await fileToBase64(file) }),
   });
 }

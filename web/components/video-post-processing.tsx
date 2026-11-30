@@ -106,11 +106,13 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
     thumbnail_title: initial.thumbnail_title,
     thumbnail_template: initial.thumbnail_template ?? "custom",
     thumbnail_color: initial.thumbnail_color ?? "preserve",
+    thumbnail_orientation: initial.thumbnail_orientation ?? "auto",
     selected_thumbnail_id: initial.selected_thumbnail_id ?? null,
   } : { ...defaults, description: combinedDescription(defaults.description, defaults.tags), tags: "" });
   const [feedback, setFeedback] = useState("");
   const video = useRef<HTMLVideoElement>(null);
   const [frameReady, setFrameReady] = useState(false);
+  const [videoDimensions, setVideoDimensions] = useState("");
   const save = useMutation({
     mutationFn: () => saveVideoPostProcessing(asset.id, fields),
     onSuccess: (result) => {
@@ -140,7 +142,7 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
   const upload = useMutation({
-    mutationFn: (file: File) => uploadVideoThumbnail(asset.id, file),
+    mutationFn: (file: File) => uploadVideoThumbnail(asset.id, file, fields.thumbnail_orientation),
     onSuccess: (result) => {
       queryClient.setQueryData(queryKey, result);
       setFields((previous) => ({ ...previous, selected_thumbnail_id: result.selected_thumbnail_id }));
@@ -151,6 +153,7 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
   const error = upload.error ?? remove.error ?? generateText.error ?? generate.error ?? save.error;
   const thumbnailTitle = fields.thumbnail_title ?? fields.title;
   const thumbnails = current.thumbnails ?? [];
+  const selectedReference = thumbnails.find(({ id }) => id === fields.selected_thumbnail_id);
 
   function edit<Key extends keyof VideoPostProcessingEdit>(key: Key, value: VideoPostProcessingEdit[Key]) {
     setFields((previous) => ({ ...previous, [key]: value }));
@@ -181,7 +184,11 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
           <button type="button" className="button button-secondary" disabled={generateText.isPending || save.isPending || generate.isPending} onClick={() => { setFeedback(""); generateText.mutate(); }}>{generateText.isPending ? "Generating posting text…" : "Generate posting text"}</button>
           <button type="button" className="button button-primary" disabled={save.isPending || generate.isPending || generateText.isPending || remove.isPending || upload.isPending} onClick={() => { setFeedback(""); save.mutate(); }}>Save</button>
         </div>
-        <video ref={video} controls preload="metadata" src={`${asset.download_url}?inline=true`} onLoadedData={() => setFrameReady(true)} onLoadedMetadata={() => setFrameReady(true)} aria-label="Video frame for thumbnail" />
+        <video ref={video} controls preload="metadata" src={`${asset.download_url}?inline=true`} onLoadedData={() => setFrameReady(true)} onLoadedMetadata={(event) => {
+          setFrameReady(true);
+          const { videoWidth, videoHeight } = event.currentTarget;
+          if (videoWidth && videoHeight) setVideoDimensions(`${videoWidth} × ${videoHeight}`);
+        }} aria-label="Video frame for thumbnail" />
         <button type="button" className="button button-secondary" disabled={!frameReady || busy || save.isPending || remove.isPending || upload.isPending} onClick={() => { setFeedback(""); generate.mutate(true); }}>Use current frame</button>
       </section>
       <section className="video-post-processing-section" aria-label="Thumbnail">
@@ -194,7 +201,18 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
             event.target.value = "";
           }} />
         </label>
+        {selectedReference && <div className="video-thumbnail-reference-summary" aria-label="Selected thumbnail reference">
+          <Image src={selectedReference.url} alt="Selected thumbnail reference" width={56} height={56} unoptimized />
+          <span>{selectedReference.filename ?? "Selected thumbnail reference"}</span>
+        </div>}
         {upload.isPending && <p role="status">Uploading image…</p>}
+        <label className="field-label">Screen ratio
+          <select value={fields.thumbnail_orientation} onChange={(event) => edit("thumbnail_orientation", event.target.value as VideoPostProcessingEdit["thumbnail_orientation"])}>
+            <option value="auto">Match video{videoDimensions ? ` (${videoDimensions})` : ""}</option>
+            <option value="landscape">Wide</option>
+            <option value="portrait">Vertical</option>
+          </select>
+        </label>
         <label className="field-label">Color preset
           <select value={fields.thumbnail_color} onChange={(event) => edit("thumbnail_color", event.target.value as VideoPostProcessingEdit["thumbnail_color"])}>
             <option value="preserve">Preserve reference colors</option>

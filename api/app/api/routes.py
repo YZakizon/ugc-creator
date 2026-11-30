@@ -540,12 +540,15 @@ def _thumbnail_expired(data: dict[str, object]) -> bool:
 def _post_processing_read(
     asset_id: UUID, data: dict[str, object]
 ) -> VideoPostProcessingRead:
+    names = data.get("thumbnail_names")
+    filenames = names if isinstance(names, dict) else {}
     thumbnails = [
         {
-            "id": PurePath(key).stem,
-            "url": f"/api/v1/assets/{asset_id}/thumbnail?v={PurePath(key).stem}",
+            "id": image_id,
+            "url": f"/api/v1/assets/{asset_id}/thumbnail?v={image_id}",
+            "filename": filenames.get(image_id),
         }
-        for key in thumbnail_keys(data)
+        for image_id in (PurePath(key).stem for key in thumbnail_keys(data))
     ]
     result = {
         **data,
@@ -744,6 +747,7 @@ def queue_video_thumbnail(
             thumbnail_request_id=request_id,
             thumbnail_status="queued",
             thumbnail_reference_id=payload.selected_thumbnail_id,
+            thumbnail_output_orientation=payload.thumbnail_orientation,
             thumbnail_queued_at=time.time(),
             thumbnail_error=None,
         )
@@ -790,7 +794,9 @@ def upload_video_thumbnail(
             raise HTTPException(status_code=413, detail="Choose an image under 8 MB.")
         frame = capture_video_frame(LocalStorageProvider().get(asset.object_key), 0)
         png = prepare_thumbnail_image(
-            image, payload.content_type, thumbnail_frame_size(frame)
+            image,
+            payload.content_type,
+            thumbnail_frame_size(frame, payload.thumbnail_orientation),
         )
     except StorageError as exc:
         raise HTTPException(
@@ -813,7 +819,12 @@ def upload_video_thumbnail(
             raise HTTPException(
                 status_code=409, detail="Wait for thumbnail generation to finish."
             )
+        names = data.get("thumbnail_names")
+        filenames = dict(names) if isinstance(names, dict) else {}
+        if payload.filename:
+            filenames[thumbnail_id] = PurePath(payload.filename.replace("\\", "/")).name
         data.update(
+            thumbnail_names=filenames,
             thumbnail_keys=[*thumbnail_keys(data), key],
             selected_thumbnail_id=thumbnail_id,
             thumbnail_status="completed",
@@ -891,6 +902,13 @@ def delete_video_thumbnails(
         if v is not None and not removed:
             raise HTTPException(status_code=404, detail="Thumbnail not found")
         remaining = [key for key in keys if key not in removed]
+        names = data.get("thumbnail_names")
+        if isinstance(names, dict):
+            data["thumbnail_names"] = {
+                PurePath(key).stem: names[PurePath(key).stem]
+                for key in remaining
+                if PurePath(key).stem in names
+            }
         data.pop("thumbnail_key", None)
         data.update(
             thumbnail_keys=remaining,

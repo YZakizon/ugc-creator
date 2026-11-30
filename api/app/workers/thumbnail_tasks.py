@@ -79,11 +79,14 @@ def generate_video_thumbnail(
         else:
             frame = capture_video_frame(video, timestamp)
             image = frame
+        dimensions = thumbnail_frame_size(
+            frame, claimed.get("thumbnail_output_orientation")
+        )
         if prompt and os.getenv("UGC_FAKE_PROVIDERS") != "1":
-            image = edit_thumbnail(image, prompt)
-        if prompt and image != frame:
+            image = edit_thumbnail(image, prompt, dimensions)
+        if thumbnail_frame_size(image) != dimensions:
             image = prepare_thumbnail_image(
-                image, "image/png", thumbnail_frame_size(frame)
+                image, "image/png", dimensions, fill=bool(prompt)
             )
         storage.put(output_key, image)
     except (MediaProcessingError, ThumbnailEditError, StorageError, OSError) as exc:

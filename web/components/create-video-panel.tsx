@@ -1267,6 +1267,7 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
               thumbnail_title: null,
               thumbnail_template: "custom",
               thumbnail_color: "preserve",
+              thumbnail_orientation: "auto",
               selected_thumbnail_id: null,
             }}
             onClose={() => setPostProcessingAsset(null)}

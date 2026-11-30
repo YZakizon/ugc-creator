@@ -8,7 +8,21 @@ class ThumbnailEditError(RuntimeError):
     """A safe message for an image edit failure."""
 
 
-def edit_thumbnail(image: bytes, prompt: str) -> bytes:
+def _image_size(dimensions: tuple[int, int]) -> str:
+    width, height = dimensions
+    long_side, short_side = max(dimensions), min(dimensions)
+    if (
+        width % 16 == height % 16 == 0
+        and 655_360 <= width * height <= 8_294_400
+        and long_side <= 3 * short_side
+        and long_side <= 3840
+    ):
+        return f"{width}x{height}"
+    aligned = max(512, round(96 * short_side / long_side) * 16)
+    return f"{aligned}x1536" if height > width else f"1536x{aligned}"
+
+
+def edit_thumbnail(image: bytes, prompt: str, dimensions: tuple[int, int]) -> bytes:
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
         raise ThumbnailEditError("Configure OpenAI to edit thumbnails with a prompt.")
@@ -20,10 +34,12 @@ def edit_thumbnail(image: bytes, prompt: str) -> bytes:
             data={
                 "model": "gpt-image-2.6-flare",
                 "quality": "medium",
+                "size": _image_size(dimensions),
                 "output_format": "png",
                 "prompt": (
                     "Edit this video thumbnail according to the instructions. "
-                    "Preserve the subject and orientation unless instructed otherwise. "
+                    "Preserve the subject. Compose for the requested output canvas, "
+                    "filling it edge to edge with no letterboxing or borders. "
                     f"Instructions: {prompt}"
                 ),
             },

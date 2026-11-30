@@ -196,6 +196,7 @@ class VideoPostProcessingEdit(BaseModel):
         "amanda_banner",
         "amanda_panel",
     ] = "custom"
+    thumbnail_orientation: Literal["auto", "landscape", "portrait"] = "auto"
     thumbnail_color: Literal["preserve", "bright", "warm", "studio"] = "preserve"
     selected_thumbnail_id: str | None = Field(default=None, max_length=64)
 
@@ -206,6 +207,8 @@ class VideoThumbnailRequest(VideoPostProcessingEdit):
 
 
 class VideoThumbnailUpload(BaseModel):
+    filename: str | None = Field(default=None, max_length=255)
+    thumbnail_orientation: Literal["auto", "landscape", "portrait"] = "auto"
     content_type: Literal["image/png", "image/jpeg", "image/webp"]
     content_base64: str = Field(min_length=1, max_length=11_184_812)
 
@@ -213,6 +216,7 @@ class VideoThumbnailUpload(BaseModel):
 class VideoThumbnailRead(BaseModel):
     id: str
     url: str
+    filename: str | None = None
 
 
 class VideoPostProcessingRead(VideoPostProcessingEdit):

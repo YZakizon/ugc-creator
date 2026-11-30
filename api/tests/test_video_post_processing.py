@@ -98,8 +98,9 @@ def test_video_post_processing_captures_frame_and_edits_it(
     assert screenshot.startswith(b"\x89PNG")
     original = get_video_post_processing(asset_id, repo).thumbnails[0]
 
-    def edit(image: bytes, prompt: str) -> bytes:
+    def edit(image: bytes, prompt: str, dimensions: tuple[int, int]) -> bytes:
         assert image == screenshot
+        assert dimensions == video_size
         assert "thumbnail headline: My title" in prompt
         assert draft.thumbnail_prompt in prompt
         assert "tilted yellow headline banner" in prompt
@@ -168,15 +169,23 @@ def test_video_post_processing_captures_frame_and_edits_it(
         asset_id,
         VideoThumbnailUpload(
             content_type="image/png",
+            filename="uploaded-reference.png",
             content_base64=base64.b64encode(wide_image).decode(),
         ),
         repo,
     )
     assert uploaded.selected_thumbnail_id == uploaded.thumbnails[0].id
+    assert uploaded.thumbnails[0].filename == "uploaded-reference.png"
     uploaded_bytes = download_video_thumbnail(asset_id, False, repo).body
     assert thumbnail_frame_size(uploaded_bytes) == video_size
 
-    def mismatched_edit(image: bytes, prompt: str) -> bytes:
+    orientation = "landscape" if video_size[0] < video_size[1] else "portrait"
+    expected_dimensions = (video_size[1], video_size[0])
+
+    def mismatched_edit(
+        image: bytes, prompt: str, dimensions: tuple[int, int]
+    ) -> bytes:
+        assert dimensions == expected_dimensions
         assert thumbnail_frame_size(image) == video_size
         assert "thumbnail headline" in prompt
         assert "Do not apply a color grade" in prompt
@@ -184,10 +193,41 @@ def test_video_post_processing_captures_frame_and_edits_it(
         return wide_image
 
     monkeypatch.setattr(thumbnail_tasks, "edit_thumbnail", mismatched_edit)
-    queue_video_thumbnail(asset_id, VideoThumbnailRequest(**draft.model_dump()), repo)
+    queue_video_thumbnail(
+        asset_id,
+        VideoThumbnailRequest(
+            **{
+                **draft.model_dump(),
+                "thumbnail_orientation": orientation,
+                "selected_thumbnail_id": uploaded.selected_thumbnail_id,
+            }
+        ),
+        repo,
+    )
     thumbnail_tasks.generate_video_thumbnail.run(*queued.pop())
     edited_bytes = download_video_thumbnail(asset_id, False, repo).body
-    assert thumbnail_frame_size(edited_bytes) == video_size
+    assert thumbnail_frame_size(edited_bytes) == expected_dimensions
+    rgb = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            "pipe:0",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ],
+        input=edited_bytes,
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert rgb[0] > 200 and rgb[1] < 20 and rgb[2] < 20
+    updated = get_video_post_processing(asset_id, repo)
+    assert updated.selected_thumbnail_id == uploaded.selected_thumbnail_id
+    assert updated.thumbnails[0].filename == "uploaded-reference.png"
 
 
 @pytest.mark.asyncio
@@ -225,3 +265,24 @@ async def test_posting_text_uses_structured_output_and_video_context():
         )
     assert result.title == "The coffee mistake I kept making"
     assert result.hashtags == ["#coffee", "#coffeetips"]
+
+
+@pytest.mark.parametrize(
+    ("dimensions", "size"), [((704, 1280), "704x1280"), ((1280, 704), "1280x704")]
+)
+def test_image_provider_requests_source_orientation(monkeypatch, dimensions, size):
+    from app.providers.images.openai_images import edit_thumbnail
+
+    image = b"\x89PNG\r\n\x1a\n"
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def post(url, **kwargs):
+        assert kwargs["data"]["size"] == size
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={"data": [{"b64_json": base64.b64encode(image).decode()}]},
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    assert edit_thumbnail(image, "A sample headline", dimensions) == image

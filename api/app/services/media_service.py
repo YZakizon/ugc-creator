@@ -89,17 +89,40 @@ def capture_video_frame(video: bytes, timestamp: float) -> bytes:
     raise MediaProcessingError("The video does not contain a readable frame.")
 
 
-def thumbnail_frame_size(frame: bytes) -> tuple[int, int]:
+def thumbnail_frame_size(frame: bytes, orientation: object = "auto") -> tuple[int, int]:
     if len(frame) < 24 or not frame.startswith(b"\x89PNG\r\n\x1a\n"):
         raise MediaProcessingError("Could not determine the video frame size.")
     width, height = unpack(">II", frame[16:24])
+    if width == height and orientation in ("landscape", "portrait"):
+        short_side = max(1, round(width * 9 / 16))
+        return (
+            (width, short_side) if orientation == "landscape" else (short_side, height)
+        )
+    if (orientation == "landscape" and height > width) or (
+        orientation == "portrait" and width > height
+    ):
+        return height, width
     return width, height
 
 
 def prepare_thumbnail_image(
-    image: bytes, content_type: str, dimensions: tuple[int, int]
+    image: bytes,
+    content_type: str,
+    dimensions: tuple[int, int],
+    *,
+    fill: bool = False,
 ) -> bytes:
     width, height = dimensions
+    if fill:
+        sizing = (
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},setsar=1"
+        )
+    else:
+        sizing = (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        )
     codec = {"image/png": "png", "image/jpeg": "mjpeg", "image/webp": "webp"}[
         content_type
     ]
@@ -121,10 +144,7 @@ def prepare_thumbnail_image(
                 "-frames:v",
                 "1",
                 "-vf",
-                (
-                    f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                    f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
-                ),
+                sizing,
                 "-c:v",
                 "png",
                 "-threads",

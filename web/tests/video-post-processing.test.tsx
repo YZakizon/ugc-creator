@@ -21,11 +21,11 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   });
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
-  const defaults = { title: "Default", description: "Description", tags: "#tag", thumbnail_prompt: "", thumbnail_title: null, thumbnail_template: "custom" as const, thumbnail_color: "preserve" as const, selected_thumbnail_id: null };
+  const defaults = { title: "Default", description: "Description", tags: "#tag", thumbnail_prompt: "", thumbnail_title: null, thumbnail_template: "custom" as const, thumbnail_color: "preserve" as const, thumbnail_orientation: "auto" as const, selected_thumbnail_id: null };
   let stored = {
     ...defaults, saved: false, thumbnail_url: null as string | null,
     thumbnail_status: null as string | null, thumbnail_error: null,
-    thumbnails: [] as Array<{ id: string; url: string }>,
+    thumbnails: [] as Array<{ id: string; url: string; filename?: string }>,
   };
   const requests: Array<{ method: string; body: Record<string, unknown> }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -33,7 +33,7 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
       return new Response(JSON.stringify({ title: "Generated title", description: "Generated description", hashtags: ["#generated"] }));
     }
     if (String(input).endsWith("/thumbnail/upload")) {
-      const uploaded = { id: "uploaded", url: "/api/v1/assets/video-1/thumbnail?v=uploaded" };
+      const uploaded = { id: "uploaded", url: "/api/v1/assets/video-1/thumbnail?v=uploaded", filename: "cover.png" };
       stored.thumbnails = [...stored.thumbnails, uploaded];
       return new Response(JSON.stringify({ ...stored, selected_thumbnail_id: uploaded.id }));
     }
@@ -120,11 +120,13 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   const reference = screen.getByRole("button", { name: "Use thumbnail 1 as reference" });
   fireEvent.click(reference);
   expect(reference).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByLabelText("Screen ratio")).toHaveValue("auto");
+  fireEvent.change(screen.getByLabelText("Screen ratio"), { target: { value: "landscape" } });
   expect(screen.getByLabelText("Color preset")).toHaveValue("preserve");
   fireEvent.change(screen.getByLabelText("Color preset"), { target: { value: "studio" } });
   fireEvent.change(screen.getByLabelText("Thumbnail prompt"), { target: { value: "Brighten the background" } });
   fireEvent.click(screen.getByRole("button", { name: "Generate thumbnail" }));
-  await waitFor(() => expect(requests[2]).toMatchObject({ method: "POST", body: { thumbnail_prompt: "Brighten the background", thumbnail_title: "Custom cover title", thumbnail_template: "amanda_banner", thumbnail_color: "studio", selected_thumbnail_id: "frame-1", use_frame: false } }));
+  await waitFor(() => expect(requests[2]).toMatchObject({ method: "POST", body: { thumbnail_prompt: "Brighten the background", thumbnail_title: "Custom cover title", thumbnail_template: "amanda_banner", thumbnail_color: "studio", thumbnail_orientation: "landscape", selected_thumbnail_id: "frame-1", use_frame: false } }));
   const first = await screen.findByRole("link", { name: "Download thumbnail 1" });
   const second = await screen.findByRole("link", { name: "Download thumbnail 2" });
   expect(first).toHaveAttribute("href", "/api/v1/assets/video-1/thumbnail?v=frame-1&download=true");
@@ -146,4 +148,8 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   await waitFor(() => expect(screen.queryByRole("region", { name: "Thumbnail carousel" })).not.toBeInTheDocument());
   fireEvent.change(screen.getByLabelText("Upload thumbnail image"), { target: { files: [new File(["image"], "cover.png", { type: "image/png" })] } });
   expect(await screen.findByRole("button", { name: "Use thumbnail 1 as reference" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("cover.png")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Generate thumbnail" }));
+  expect(await screen.findByRole("button", { name: "Preview thumbnail 2" })).toBeVisible();
+  expect(screen.getByText("cover.png")).toBeVisible();
 });

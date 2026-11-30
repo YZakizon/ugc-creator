@@ -857,3 +857,8 @@ h1 span { color: #f1ab4e; font-size: .7em; vertical-align: top; }
 .video-thumbnail-preview-dialog::backdrop { background: #161321a6; }
 .video-thumbnail-preview-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-bottom: 6px; }
 .video-thumbnail-preview-dialog > img { display: block; width: auto; height: auto; max-width: calc(92vw - 26px); max-height: calc(92dvh - 70px); object-fit: contain; }
+
+
+.video-thumbnail-reference-summary { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.video-thumbnail-reference-summary img { width: 56px; height: 56px; object-fit: contain; }
+.video-thumbnail-reference-summary span { overflow-wrap: anywhere; }
