@@ -686,10 +686,22 @@ describe("CreateVideoPanel", () => {
     const resolution = await screen.findByLabelText("Resolution preset");
     expect(within(resolution).getByRole("option", { name: "Workflow default (768 × 512)" })).toBeInTheDocument();
     expect(within(resolution).queryByRole("option", { name: "512 × 288" })).not.toBeInTheDocument();
+    expect(within(resolution).getByRole("option", { name: "1280 × 704" })).toBeInTheDocument();
+    expect(within(resolution).getByRole("option", { name: "1920 × 1024" })).toBeInTheDocument();
     fireEvent.change(resolution, { target: { value: "1024x576" } });
-    fireEvent.change(screen.getByLabelText("Aspect ratio"), { target: { value: "9:16" } });
+    fireEvent.change(screen.getByLabelText("Orientation"), { target: { value: "portrait" } });
     expect(resolution).toHaveValue("576x1024");
     expect(within(resolution).getByRole("option", { name: "576 × 1024" })).toBeInTheDocument();
+    expect(within(resolution).getByRole("option", { name: "704 × 1280" })).toBeInTheDocument();
+    expect(within(resolution).getByRole("option", { name: "1024 × 1920" })).toBeInTheDocument();
+    for (const option of within(resolution).getAllByRole<HTMLOptionElement>("option").filter(({ value }) => value)) {
+      const [width, height] = option.value.split("x").map(Number);
+      expect(width % 64).toBe(0);
+      expect(height % 64).toBe(0);
+      expect(width).toBeLessThanOrEqual(1080);
+      expect(height).toBeLessThanOrEqual(1920);
+      expect(width).toBeLessThan(height);
+    }
     expect(within(resolution).queryByRole("option", { name: "1024 × 576" })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Rendered LTX params" }));
 
