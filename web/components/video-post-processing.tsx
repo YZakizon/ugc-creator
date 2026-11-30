@@ -365,7 +365,19 @@ function ThumbnailPreview({ image, label = "Thumbnail preview", onClose, onApply
     onClose();
   }
 
-  return <dialog ref={dialog} className="render-params-dialog video-thumbnail-preview-dialog" aria-label={label} onClose={onClose}>
+  return <dialog
+    ref={dialog}
+    className="render-params-dialog video-thumbnail-preview-dialog"
+    aria-label={label}
+    onClose={onClose}
+    onClick={(event) => {
+      if (event.target !== event.currentTarget) return;
+      const { left, top, right, bottom } = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+        close();
+      }
+    }}
+  >
     <div className="video-thumbnail-preview-actions">
       {onApply && <button type="button" className="button button-primary button-small" onClick={() => { onApply(); close(); }}>Use template</button>}
       <button type="button" className="toast-close" aria-label={`Close ${label.toLowerCase()}`} onClick={close}>×</button>

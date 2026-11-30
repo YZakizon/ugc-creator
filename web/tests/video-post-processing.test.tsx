@@ -132,7 +132,11 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Preview thumbnail 1" }));
   expect(screen.getByRole("dialog", { name: "Thumbnail preview" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Close thumbnail preview" }));
+  const preview = screen.getByRole("dialog", { name: "Thumbnail preview" });
+  vi.spyOn(preview, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 100, y: 100, width: 400, height: 400 }));
+  fireEvent.click(preview, { clientX: 110, clientY: 110 });
+  expect(preview).toBeVisible();
+  fireEvent.click(preview, { clientX: 70, clientY: 110 });
   expect(screen.queryByRole("dialog", { name: "Thumbnail preview" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Delete thumbnail 1" }));
   await waitFor(() => expect(screen.queryByRole("link", { name: "Download thumbnail 2" })).not.toBeInTheDocument());
