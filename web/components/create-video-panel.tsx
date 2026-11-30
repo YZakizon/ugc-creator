@@ -299,12 +299,24 @@ function MetadataButton({ filename, onClick }: {
   );
 }
 
-const VIDEO_RESOLUTION_PRESETS = {
-  "16:9": [[512, 288], [1024, 576], [1536, 864]],
-  "9:16": [[288, 512], [576, 1024], [864, 1536]],
-} as const;
-
-type VideoAspectRatio = keyof typeof VIDEO_RESOLUTION_PRESETS;
+// Align both sides for the latent pass while keeping the sizes close to 16:9.
+const LANDSCAPE_RESOLUTION_PRESETS = [
+  [512, 288],
+  [576, 320],
+  [640, 384],
+  [768, 448],
+  [896, 512],
+  [1024, 576],
+  [1152, 640],
+  [1280, 704],
+  [1408, 768],
+  [1536, 864],
+  [1600, 896],
+  [1728, 960],
+  [1792, 1024],
+  [1920, 1024],
+  [1920, 1056],
+] as const;
 
 export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null; onSaved?: (topicId: string) => void }) {
   const queryClient = useQueryClient();
@@ -437,11 +449,11 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
   const imageSize = minimaxImageSize(selectedWorkflow);
   const workflowSize = useMemo(() => selectedWorkflow && !minimaxImageSize(selectedWorkflow) ? workflowVideoSize(selectedWorkflow) : null, [selectedWorkflow]);
   const videoSize = videoSizeOverride ?? workflowSize;
-  const aspectRatio = videoSize && videoSize.height > videoSize.width ? "9:16" : "16:9";
+  const orientation = videoSize && videoSize.height > videoSize.width ? "portrait" : "landscape";
   const sizeMultiple = workflowSize?.multiple ?? 32;
-  const resolutionPresets = VIDEO_RESOLUTION_PRESETS[aspectRatio].filter(
-    ([width, height]) => width % sizeMultiple === 0 && height % sizeMultiple === 0,
-  );
+  const resolutionPresets = LANDSCAPE_RESOLUTION_PRESETS
+    .filter(([width, height]) => width % sizeMultiple === 0 && height % sizeMultiple === 0)
+    .map(([width, height]) => orientation === "portrait" ? [height, width] : [width, height]);
   const selectedResolution = videoSizeOverride ? `${videoSizeOverride.width}x${videoSizeOverride.height}` : "";
   const firstProfile = renderProfiles.find((profile) => profile.id === renderProfileId);
   const selectedAudioAsset = currentJob?.audio_assets?.find((asset) => asset.id === selectedAudioAssetId) ?? defaultRenderAudioAsset(currentJob);
@@ -1174,15 +1186,17 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
           <div className="prompt-template-vars create-video-vars"><small>Supported variable</small><button className="prompt-var" type="button" onClick={() => insertVideoPromptVariable("{{SCRIPT}}")}>{"{{SCRIPT}}"}</button><small>Expands to Audio Script when rendering.</small></div>
           <div className="ltx-control-row">
             {workflowSize && <>
-              <label className="field-label">Aspect ratio<select value={aspectRatio} onChange={(event) => {
-                const ratio = event.target.value as VideoAspectRatio;
+              <label className="field-label">Orientation<select value={orientation} onChange={(event) => {
                 const preset = resolutionPresets.find(([width, height]) => `${width}x${height}` === selectedResolution) ?? [1024, 576];
                 const shortSide = Math.min(...preset);
                 const longSide = Math.max(...preset);
-                setVideoSizeOverride(ratio === "9:16"
+                setVideoSizeOverride(event.target.value === "portrait"
                   ? { width: shortSide, height: longSide }
                   : { width: longSide, height: shortSide });
-              }}>{Object.keys(VIDEO_RESOLUTION_PRESETS).map((ratio) => <option key={ratio}>{ratio}</option>)}</select></label>
+              }}>
+                <option value="landscape">Landscape (wide)</option>
+                <option value="portrait">Portrait (vertical)</option>
+              </select></label>
               <label className="field-label">Resolution preset<select value={selectedResolution} onChange={(event) => {
                 const preset = resolutionPresets.find(([width, height]) => `${width}x${height}` === event.target.value);
                 setVideoSizeOverride(preset ? { width: preset[0], height: preset[1] } : null);
@@ -1190,7 +1204,7 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
                 <option value="">Workflow default ({workflowSize.width} × {workflowSize.height})</option>
                 {videoSizeOverride && !resolutionPresets.some(([width, height]) => width === videoSizeOverride.width && height === videoSizeOverride.height) &&
                   <option value={selectedResolution}>{videoSizeOverride.width} × {videoSizeOverride.height}</option>}
-                {resolutionPresets.map(([width, height]) => <option key={width} value={`${width}x${height}`}>{width} × {height}</option>)}
+                {resolutionPresets.map(([width, height]) => <option key={`${width}x${height}`} value={`${width}x${height}`}>{width} × {height}</option>)}
               </select></label>
             </>}
             {imageSize && <>
