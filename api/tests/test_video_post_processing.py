@@ -27,9 +27,11 @@ from app.services.media_service import thumbnail_frame_size
 from app.workers import thumbnail_tasks
 
 
-@pytest.mark.parametrize("video_size", [(64, 96), (96, 64)])
+@pytest.mark.parametrize(
+    ("video_size", "timestamp"), [((64, 96), 0.4), ((96, 64), 1.0)]
+)
 def test_video_post_processing_captures_frame_and_edits_it(
-    tmp_path, monkeypatch, video_size
+    tmp_path, monkeypatch, video_size, timestamp
 ):
     if not shutil.which("ffmpeg"):
         pytest.skip("FFmpeg is required")
@@ -85,9 +87,11 @@ def test_video_post_processing_captures_frame_and_edits_it(
     )
     assert not get_video_post_processing(asset_id, repo).saved
     assert save_video_post_processing(asset_id, draft, repo).saved
-    capture = VideoThumbnailRequest(**draft.model_dump(), timestamp=0.4, use_frame=True)
+    capture = VideoThumbnailRequest(
+        **draft.model_dump(), timestamp=timestamp, use_frame=True
+    )
     assert queue_video_thumbnail(asset_id, capture, repo).thumbnail_status == "queued"
-    assert queued[-1][-2:] == (0.4, "")
+    assert queued[-1][-2:] == (timestamp, "")
     thumbnail_tasks.generate_video_thumbnail.run(*queued.pop())
     assert get_video_post_processing(asset_id, repo).thumbnail_status == "completed"
     screenshot = download_video_thumbnail(asset_id, False, repo).body

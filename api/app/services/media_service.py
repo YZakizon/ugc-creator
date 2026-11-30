@@ -47,42 +47,46 @@ def capture_video_frame(video: bytes, timestamp: float) -> bytes:
     with tempfile.NamedTemporaryFile() as source:
         source.write(video)
         source.flush()
+        seek_options = [("-ss", str(timestamp))]
+        if timestamp > 0:
+            # The player can report a time after the final video frame.
+            seek_options.extend([("-sseof", "-0.25"), ("-ss", "0")])
         try:
-            result = subprocess.run(
-                [
-                    "ffmpeg",
-                    "-v",
-                    "error",
-                    "-nostdin",
-                    "-ss",
-                    str(timestamp),
-                    "-i",
-                    source.name,
-                    "-map",
-                    "0:v:0",
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    "scale=round(iw*sar):ih,setsar=1",
-                    "-c:v",
-                    "png",
-                    "-threads",
-                    "1",
-                    "-f",
-                    "image2pipe",
-                    "pipe:1",
-                ],
-                check=True,
-                capture_output=True,
-                timeout=30,
-            )
+            for seek in seek_options:
+                result = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-nostdin",
+                        *seek,
+                        "-i",
+                        source.name,
+                        "-map",
+                        "0:v:0",
+                        "-frames:v",
+                        "1",
+                        "-vf",
+                        "scale=round(iw*sar):ih,setsar=1",
+                        "-c:v",
+                        "png",
+                        "-threads",
+                        "1",
+                        "-f",
+                        "image2pipe",
+                        "pipe:1",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+                if result.stdout:
+                    return result.stdout
         except (OSError, subprocess.SubprocessError) as exc:
             raise MediaProcessingError(
                 "Could not capture a frame from the video."
             ) from exc
-    if not result.stdout:
-        raise MediaProcessingError("Choose a position before the end of the video.")
-    return result.stdout
+    raise MediaProcessingError("The video does not contain a readable frame.")
 
 
 def thumbnail_frame_size(frame: bytes) -> tuple[int, int]:
