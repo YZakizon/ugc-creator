@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -794,6 +795,26 @@ class RenderExecutionRepository:
     def get_asset(self, asset_id: UUID) -> MediaAsset | None:
         with self.factory() as session:
             return session.get(MediaAsset, asset_id)
+
+    def update_video_post_processing(
+        self,
+        asset_id: UUID,
+        update_data: Callable[[dict[str, object]], bool],
+    ) -> dict[str, object] | None:
+        with self.factory() as session:
+            asset = session.scalar(
+                select(MediaAsset).where(MediaAsset.id == asset_id).with_for_update()
+            )
+            if asset is None or asset.kind != "video":
+                return None
+            metadata = dict(asset.generation_metadata or {})
+            stored = metadata.get("post_processing")
+            data = dict(stored) if isinstance(stored, dict) else {}
+            if not update_data(data):
+                return None
+            asset.generation_metadata = {**metadata, "post_processing": data}
+            session.commit()
+            return data
 
     def delete_video_asset(self, asset_id: UUID) -> bool:
         with self.factory() as session:

@@ -2,6 +2,7 @@ import json
 import subprocess
 import tempfile
 from pathlib import Path
+from struct import unpack
 
 
 class MediaProcessingError(RuntimeError):
@@ -40,3 +41,103 @@ def probe_audio_duration(audio: bytes, filename: str) -> float:
     if duration <= 0:
         raise MediaProcessingError("Audio duration must be greater than zero.")
     return duration
+
+
+def capture_video_frame(video: bytes, timestamp: float) -> bytes:
+    with tempfile.NamedTemporaryFile() as source:
+        source.write(video)
+        source.flush()
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-nostdin",
+                    "-ss",
+                    str(timestamp),
+                    "-i",
+                    source.name,
+                    "-map",
+                    "0:v:0",
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=round(iw*sar):ih,setsar=1",
+                    "-c:v",
+                    "png",
+                    "-threads",
+                    "1",
+                    "-f",
+                    "image2pipe",
+                    "pipe:1",
+                ],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise MediaProcessingError(
+                "Could not capture a frame from the video."
+            ) from exc
+    if not result.stdout:
+        raise MediaProcessingError("Choose a position before the end of the video.")
+    return result.stdout
+
+
+def thumbnail_frame_size(frame: bytes) -> tuple[int, int]:
+    if len(frame) < 24 or not frame.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise MediaProcessingError("Could not determine the video frame size.")
+    width, height = unpack(">II", frame[16:24])
+    return width, height
+
+
+def prepare_thumbnail_image(
+    image: bytes, content_type: str, dimensions: tuple[int, int]
+) -> bytes:
+    width, height = dimensions
+    codec = {"image/png": "png", "image/jpeg": "mjpeg", "image/webp": "webp"}[
+        content_type
+    ]
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                codec,
+                "-max_pixels",
+                "40000000",
+                "-i",
+                "pipe:0",
+                "-frames:v",
+                "1",
+                "-vf",
+                (
+                    f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                    f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+                ),
+                "-c:v",
+                "png",
+                "-threads",
+                "1",
+                "-f",
+                "image2pipe",
+                "pipe:1",
+            ],
+            input=image,
+            check=True,
+            capture_output=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise MediaProcessingError(
+            "Could not fit the image to the video frame."
+        ) from exc
+    if not result.stdout:
+        raise MediaProcessingError("Could not fit the image to the video frame.")
+    return result.stdout

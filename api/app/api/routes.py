@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from pathlib import PurePath
 from typing import cast
 from uuid import UUID, uuid4
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
 from kombu.exceptions import OperationalError
+from starlette.concurrency import run_in_threadpool
 
 from app.core.content_prompts import (
     DEFAULT_CONTENT_PROMPT_TEMPLATE,
@@ -21,6 +23,8 @@ from app.core.media_naming import generated_media_filename
 from app.core.startup import content_generation_configured, speech_generation_configured
 from app.core.statuses import JobStatus
 from app.core.urls import validate_render_node_url
+from app.providers.llm.contracts import LLMProviderError, VideoPostingText
+from app.providers.llm.openai_responses import OpenAIResponsesProvider
 from app.providers.render.comfyui import ComfyUIProviderError, ComfyUIRenderer
 from app.providers.render.comfyui_controls import rendered_ltx_controls
 from app.providers.storage.local import LocalStorageProvider, StorageError
@@ -82,6 +86,10 @@ from app.schemas import (
     TTSAccountUsageRead,
     TTSVoiceList,
     TTSVoiceRead,
+    VideoPostProcessingEdit,
+    VideoPostProcessingRead,
+    VideoThumbnailRequest,
+    VideoThumbnailUpload,
     VoicePreviewCreate,
     VoicePreviewList,
     VoicePreviewRead,
@@ -95,7 +103,13 @@ from app.schemas import (
     WorkflowTemplateList,
     WorkflowTemplateRead,
 )
-from app.services.media_service import MediaProcessingError, probe_audio_duration
+from app.services.media_service import (
+    MediaProcessingError,
+    capture_video_frame,
+    prepare_thumbnail_image,
+    probe_audio_duration,
+    thumbnail_frame_size,
+)
 from app.services.workflow_service import (
     WorkflowValidationError,
     validate_bindings,
@@ -103,6 +117,11 @@ from app.services.workflow_service import (
 )
 from app.workers.content_tasks import generate_job_content
 from app.workers.render_tasks import submit_render
+from app.workers.thumbnail_tasks import (
+    change_thumbnail_status,
+    generate_video_thumbnail,
+    thumbnail_keys,
+)
 from app.workers.tts_tasks import generate_job_tts, generate_voice_preview
 
 logger = logging.getLogger(__name__)
@@ -508,6 +527,388 @@ def list_render_attempts(
     )
 
 
+def _video_post_processing(data: dict[str, object]) -> dict[str, object]:
+    stored = data.get("post_processing")
+    return dict(stored) if isinstance(stored, dict) else {}
+
+
+def _thumbnail_expired(data: dict[str, object]) -> bool:
+    queued_at = data.get("thumbnail_queued_at")
+    return isinstance(queued_at, (int, float)) and time.time() - queued_at > 600
+
+
+def _post_processing_read(
+    asset_id: UUID, data: dict[str, object]
+) -> VideoPostProcessingRead:
+    thumbnails = [
+        {
+            "id": PurePath(key).stem,
+            "url": f"/api/v1/assets/{asset_id}/thumbnail?v={PurePath(key).stem}",
+        }
+        for key in thumbnail_keys(data)
+    ]
+    result = {
+        **data,
+        "thumbnails": thumbnails,
+        "thumbnail_url": thumbnails[-1]["url"] if thumbnails else None,
+        "saved": "title" in data,
+    }
+    if data.get("thumbnail_status") in ("queued", "generating") and _thumbnail_expired(
+        data
+    ):
+        result.update(
+            thumbnail_status="failed", thumbnail_error="Thumbnail generation timed out."
+        )
+    return VideoPostProcessingRead.model_validate(result)
+
+
+def _validate_thumbnail_selection(
+    data: dict[str, object], thumbnail_id: str | None
+) -> None:
+    if thumbnail_id is not None and not any(
+        PurePath(key).stem == thumbnail_id for key in thumbnail_keys(data)
+    ):
+        raise HTTPException(
+            status_code=422, detail="The selected thumbnail is unavailable."
+        )
+
+
+@router.get(
+    "/assets/{asset_id}/post-processing", response_model=VideoPostProcessingRead
+)
+def get_video_post_processing(
+    asset_id: UUID,
+    repo: RenderExecutionRepository = Depends(render_repository),
+) -> VideoPostProcessingRead:
+    asset = repo.get_asset(asset_id)
+    if asset is None or asset.kind != "video":
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    return _post_processing_read(
+        asset_id, _video_post_processing(asset.generation_metadata or {})
+    )
+
+
+@router.put(
+    "/assets/{asset_id}/post-processing", response_model=VideoPostProcessingRead
+)
+def save_video_post_processing(
+    asset_id: UUID,
+    payload: VideoPostProcessingEdit,
+    repo: RenderExecutionRepository = Depends(render_repository),
+) -> VideoPostProcessingRead:
+    def update(data: dict[str, object]) -> bool:
+        _validate_thumbnail_selection(data, payload.selected_thumbnail_id)
+        data.update(payload.model_dump())
+        return True
+
+    data = repo.update_video_post_processing(asset_id, update)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    return _post_processing_read(asset_id, data)
+
+
+@router.post(
+    "/assets/{asset_id}/post-processing/generate-text", response_model=VideoPostingText
+)
+async def generate_video_posting_text(
+    asset_id: UUID,
+    repo: RenderExecutionRepository = Depends(render_repository),
+    batch_repo: BatchRepository = Depends(repository),
+) -> VideoPostingText:
+    asset = await run_in_threadpool(repo.get_asset, asset_id)
+    if asset is None or asset.kind != "video":
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    job = await run_in_threadpool(batch_repo.get_job, asset.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    attempt = (
+        await run_in_threadpool(repo.get_attempt, asset.render_attempt_id)
+        if asset.render_attempt_id
+        else None
+    )
+    values = attempt.effective_values or {} if attempt else {}
+    snapshot = values.get("requested_inputs")
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("values"), dict):
+        values = snapshot["values"]
+    topic = str(values.get("topic") or job.topic)
+    script = str(values.get("script") or job.speech_script or "")
+    video_prompt = str(values.get("video_prompt") or "")
+    if os.getenv("UGC_FAKE_PROVIDERS") == "1":
+        return VideoPostingText(
+            title=topic[:200], description=script[:10000] or topic, hashtags=["#ugc"]
+        )
+    try:
+        return await OpenAIResponsesProvider().generate_video_posting_text(
+            topic=topic,
+            script=script,
+            video_prompt=video_prompt,
+        )
+    except LLMProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post(
+    "/assets/{asset_id}/thumbnail",
+    status_code=202,
+    response_model=VideoPostProcessingRead,
+)
+def queue_video_thumbnail(
+    asset_id: UUID,
+    payload: VideoThumbnailRequest,
+    repo: RenderExecutionRepository = Depends(render_repository),
+) -> VideoPostProcessingRead:
+    request_id = str(uuid4())
+    prompt = ""
+    if not payload.use_frame:
+        title = (payload.thumbnail_title or "").strip() or payload.title.strip()
+        if not title:
+            raise HTTPException(
+                status_code=422,
+                detail="Enter a video title before generating a thumbnail.",
+            )
+        prompt = f"Use this video title as the thumbnail headline: {title}"
+        styles = {
+            "bold": "High contrast, bold headings, and a simple background.",
+            "editorial": "Editorial layout with restrained type and generous spacing.",
+            "cinematic": "Cinematic framing and understated type.",
+            "minimal": "Sparse composition, negative space, and clean sans-serif type.",
+            "split": "Two panels with a clear divider and a shared headline.",
+            "lifestyle": "Candid lifestyle framing and understated captions.",
+            "banner": (
+                "Place a wide headline banner behind the character. Bring them "
+                "forward so their silhouette overlaps the banner edge while keeping "
+                "the face and headline clearly visible."
+            ),
+            "amanda_banner": (
+                "Use a wide, tilted yellow headline banner across the upper left, "
+                "with condensed dark uppercase type and a brush-stroke underline. "
+                "Keep the presenter in the foreground on the right, overlapping the "
+                "banner’s lower edge without covering the text. Use a deep blue "
+                "studio backdrop and let the selected color preset guide lighting "
+                "and skin tones."
+            ),
+            "amanda_panel": (
+                "Place a navy rounded headline panel with a thin yellow border on "
+                "the left. Use bold, condensed uppercase type with cream and yellow "
+                "emphasis. Keep the presenter on the right, overlapping the panel’s "
+                "edge. Leave the panel legible and use only the supplied headline."
+            ),
+        }
+        if style := styles.get(payload.thumbnail_template):
+            prompt = f"{prompt}\nStyle: {style}"
+        color_presets = {
+            "preserve": (
+                "Match the reference image’s color palette, white balance, skin tones, "
+                "lighting, and exposure. Do not apply a color grade."
+            ),
+            "bright": (
+                "Bright neutral whites, soft window light, and true-to-life skin tones."
+            ),
+            "warm": (
+                "Soft warm-neutral daylight and subtle beige accents. "
+                "Avoid orange casts or redness in skin."
+            ),
+            "studio": (
+                "Neutral gray or white studio backdrop with a softbox key and gentle "
+                "fill. Preserve natural skin tones and controlled highlights."
+            ),
+        }
+        prompt = (
+            f"{prompt}\nColor and lighting: {color_presets[payload.thumbnail_color]}"
+        )
+        if payload.thumbnail_color != "preserve":
+            prompt += (
+                " Preserve natural skin texture. Avoid red casts, heavy saturation, "
+                "glossy skin, and clipped highlights."
+            )
+        if extra_prompt := payload.thumbnail_prompt.strip():
+            prompt = f"{prompt}\nAdditional visual direction: {extra_prompt}"
+    if prompt and not (
+        os.getenv("OPENAI_API_KEY") or os.getenv("UGC_FAKE_PROVIDERS") == "1"
+    ):
+        raise HTTPException(
+            status_code=422, detail="Configure OpenAI to edit thumbnails with a prompt."
+        )
+
+    def update(data: dict[str, object]) -> bool:
+        if data.get("thumbnail_status") in (
+            "queued",
+            "generating",
+        ) and not _thumbnail_expired(data):
+            raise HTTPException(
+                status_code=409, detail="Thumbnail generation is already in progress"
+            )
+        _validate_thumbnail_selection(data, payload.selected_thumbnail_id)
+        data.update(payload.model_dump(exclude={"timestamp", "use_frame"}))
+        data.update(
+            thumbnail_request_id=request_id,
+            thumbnail_status="queued",
+            thumbnail_reference_id=payload.selected_thumbnail_id,
+            thumbnail_queued_at=time.time(),
+            thumbnail_error=None,
+        )
+        return True
+
+    data = repo.update_video_post_processing(asset_id, update)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    try:
+        generate_video_thumbnail.delay(
+            str(asset_id), request_id, payload.timestamp, prompt
+        )
+    except OperationalError as exc:
+        repo.update_video_post_processing(
+            asset_id,
+            lambda current: change_thumbnail_status(
+                current,
+                request_id,
+                "queued",
+                thumbnail_status="failed",
+                thumbnail_error="Thumbnail could not be queued.",
+            ),
+        )
+        raise HTTPException(
+            status_code=503, detail="Thumbnail could not be queued"
+        ) from exc
+    return _post_processing_read(asset_id, data)
+
+
+@router.post(
+    "/assets/{asset_id}/thumbnail/upload", response_model=VideoPostProcessingRead
+)
+def upload_video_thumbnail(
+    asset_id: UUID,
+    payload: VideoThumbnailUpload,
+    repo: RenderExecutionRepository = Depends(render_repository),
+) -> VideoPostProcessingRead:
+    asset = repo.get_asset(asset_id)
+    if asset is None or asset.kind != "video":
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    try:
+        image = base64.b64decode(payload.content_base64, validate=True)
+        if len(image) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Choose an image under 8 MB.")
+        frame = capture_video_frame(LocalStorageProvider().get(asset.object_key), 0)
+        png = prepare_thumbnail_image(
+            image, payload.content_type, thumbnail_frame_size(frame)
+        )
+    except StorageError as exc:
+        raise HTTPException(
+            status_code=503, detail="Video media is unavailable."
+        ) from exc
+    except (ValueError, MediaProcessingError) as exc:
+        raise HTTPException(
+            status_code=422, detail="Could not read the uploaded image."
+        ) from exc
+
+    thumbnail_id = str(uuid4())
+    key = f"video-thumbnails/{asset_id}/{thumbnail_id}.png"
+    storage = LocalStorageProvider()
+
+    def update(data: dict[str, object]) -> bool:
+        if data.get("thumbnail_status") in (
+            "queued",
+            "generating",
+        ) and not _thumbnail_expired(data):
+            raise HTTPException(
+                status_code=409, detail="Wait for thumbnail generation to finish."
+            )
+        data.update(
+            thumbnail_keys=[*thumbnail_keys(data), key],
+            selected_thumbnail_id=thumbnail_id,
+            thumbnail_status="completed",
+            thumbnail_error=None,
+            thumbnail_request_id=None,
+        )
+        return True
+
+    try:
+        storage.put(key, png)
+        try:
+            data = repo.update_video_post_processing(asset_id, update)
+            if data is None:
+                raise HTTPException(status_code=404, detail="Video asset not found")
+        except Exception:
+            storage.delete(key)
+            raise
+    except (StorageError, OSError) as exc:
+        raise HTTPException(
+            status_code=503, detail="Thumbnail storage is unavailable."
+        ) from exc
+    return _post_processing_read(asset_id, data)
+
+
+@router.get("/assets/{asset_id}/thumbnail")
+def download_video_thumbnail(
+    asset_id: UUID,
+    download: bool = False,
+    repo: RenderExecutionRepository = Depends(render_repository),
+    v: str | None = None,
+) -> Response:
+    asset = repo.get_asset(asset_id)
+    if asset is None or asset.kind != "video":
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    keys = thumbnail_keys(_video_post_processing(asset.generation_metadata or {}))
+    key = (
+        next((key for key in keys if PurePath(key).stem == v), None)
+        if v is not None
+        else (keys[-1] if keys else None)
+    )
+    if key is None:
+        raise HTTPException(status_code=404, detail="Thumbnail not found")
+    try:
+        content = LocalStorageProvider().get(key)
+    except StorageError as exc:
+        raise HTTPException(status_code=503, detail="Thumbnail is unavailable") from exc
+    return Response(
+        content,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": "attachment" if download else "inline",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.delete("/assets/{asset_id}/thumbnail", response_model=VideoPostProcessingRead)
+def delete_video_thumbnails(
+    asset_id: UUID,
+    repo: RenderExecutionRepository = Depends(render_repository),
+    v: str | None = None,
+) -> VideoPostProcessingRead:
+    removed: list[str] = []
+
+    def update(data: dict[str, object]) -> bool:
+        if data.get("thumbnail_status") in (
+            "queued",
+            "generating",
+        ) and not _thumbnail_expired(data):
+            raise HTTPException(
+                status_code=409, detail="Wait for thumbnail generation to finish."
+            )
+        keys = thumbnail_keys(data)
+        removed.extend(key for key in keys if v is None or PurePath(key).stem == v)
+        if v is not None and not removed:
+            raise HTTPException(status_code=404, detail="Thumbnail not found")
+        remaining = [key for key in keys if key not in removed]
+        data.pop("thumbnail_key", None)
+        data.update(
+            thumbnail_keys=remaining,
+            thumbnail_status="completed" if remaining else None,
+            thumbnail_error=None,
+            thumbnail_request_id=None,
+        )
+        if v is None or data.get("selected_thumbnail_id") == v:
+            data["selected_thumbnail_id"] = None
+        return True
+
+    data = repo.update_video_post_processing(asset_id, update)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Video asset not found")
+    _delete_object_keys(tuple(removed))
+    return _post_processing_read(asset_id, data)
+
+
 @router.get("/assets/{asset_id}/download")
 def download_asset(
     asset_id: UUID,
@@ -594,7 +995,12 @@ def delete_media_asset(
     if not deleted:
         raise HTTPException(status_code=404, detail="Media asset not found")
     try:
-        LocalStorageProvider().delete(asset.object_key)
+        storage = LocalStorageProvider()
+        storage.delete(asset.object_key)
+        for thumbnail_key in thumbnail_keys(
+            _video_post_processing(asset.generation_metadata or {})
+        ):
+            storage.delete(thumbnail_key)
     except StorageError as exc:
         raise HTTPException(
             status_code=503, detail="Media storage cleanup is incomplete"

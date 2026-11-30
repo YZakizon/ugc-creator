@@ -8,6 +8,7 @@ import { audioGenerationDetails } from "@/lib/audio-generation-details";
 import { VoiceCatalogPreview } from "@/components/voice-catalog-preview";
 import { ELEVENLABS_MODELS, elevenLabsCapabilities } from "@/lib/elevenlabs-models";
 import { Toast } from "@/components/feedback";
+import { VideoPostProcessingDialog } from "@/components/video-post-processing";
 import {
   attachJobElevenLabsVoice,
   cancelRenderAttempt,
@@ -17,6 +18,7 @@ import {
   deleteFailedRenderAttempts,
   deleteMediaAsset,
   deleteTopic,
+  fileToBase64,
   generateJobContent,
   generateJobSpeech,
   getElevenLabsUsage,
@@ -193,18 +195,6 @@ function writeLastCreateVideoSettings(settings: CreateVideoLastSettings): void {
   window.localStorage.setItem(CREATE_VIDEO_LAST_SETTINGS_KEY, JSON.stringify(settings));
 }
 
-async function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const value = String(reader.result ?? "");
-      resolve(value.includes(",") ? value.split(",")[1] : value);
-    };
-    reader.onerror = () => reject(new Error("The selected file could not be read."));
-    reader.readAsDataURL(file);
-  });
-}
-
 function workflowInputs(workflow: Record<string, unknown>) {
   return Object.entries(workflow).flatMap(([nodeId, node]) => {
     if (!isRecord(node) || !isRecord(node.inputs) || typeof node.class_type !== "string") return [];
@@ -320,6 +310,7 @@ const LANDSCAPE_RESOLUTION_PRESETS = [
 
 export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null; onSaved?: (topicId: string) => void }) {
   const queryClient = useQueryClient();
+  const [postProcessingAsset, setPostProcessingAsset] = useState<MediaAsset | null>(null);
   const [currentTopicId, setCurrentTopicId] = useState<string | null>(topicId ?? null);
   const [title, setTitle] = useState("");
   const [script, setScript] = useState("");
@@ -1264,7 +1255,22 @@ export function CreateVideoPanel({ topicId, onSaved }: { topicId?: string | null
             >Delete failed render</button>}
           </div>
           {attempt.status === "failed" && attempt.error_message && <p className="form-error">{attempt.error_message}</p>}
-          {attempt.assets.length ? attempt.assets.map((asset) => <div className="create-video-video" key={asset.id}><video controls preload="metadata" src={`${asset.download_url}?inline=true`}>Your browser does not support video playback.</video><div className="create-video-video-actions"><a className="job-media-icon" href={asset.download_url} download={asset.filename} aria-label={`Download ${asset.filename}`} title="Download video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14" /></svg></a><button className="job-media-icon danger" type="button" aria-label={`Delete ${asset.filename}`} title="Delete video" disabled={deleteAsset.isPending || attempt.status !== "completed"} onClick={() => deleteAsset.mutate(asset.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M9 7l1-2h4l1 2m-9 0 1 14h8l1-14" /></svg></button></div></div>) : <p className="field-hint">{attempt.output_deleted_at ? "Deleted" : "No output file yet."}</p>}</article>)}</div> : <p className="field-hint">Generated videos will appear here.</p>}
+          {attempt.assets.length ? attempt.assets.map((asset) => <div className="create-video-video" key={asset.id}><video controls preload="metadata" src={`${asset.download_url}?inline=true`}>Your browser does not support video playback.</video><div className="create-video-video-actions"><a className="job-media-icon" href={asset.download_url} download={asset.filename} aria-label={`Download ${asset.filename}`} title="Download video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14" /></svg></a>{attempt.status === "completed" && <button className="job-media-icon" type="button" aria-label={`Post-processing for ${asset.filename}`} title="Post-processing" onClick={() => setPostProcessingAsset(asset)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-4-4L5 15z" /></svg></button>}<button className="job-media-icon danger" type="button" aria-label={`Delete ${asset.filename}`} title="Delete video" disabled={deleteAsset.isPending || attempt.status !== "completed"} onClick={() => deleteAsset.mutate(asset.id)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M9 7l1-2h4l1 2m-9 0 1 14h8l1-14" /></svg></button></div></div>) : <p className="field-hint">{attempt.output_deleted_at ? "Deleted" : "No output file yet."}</p>}</article>)}</div> : <p className="field-hint">Generated videos will appear here.</p>}
+          {postProcessingAsset && <VideoPostProcessingDialog
+            key={postProcessingAsset.id}
+            asset={postProcessingAsset}
+            defaults={{
+              title: String(currentJob?.instagram_metadata?.title ?? ""),
+              description: String(currentJob?.instagram_metadata?.description ?? ""),
+              tags: Array.isArray(currentJob?.instagram_metadata?.hashtags) ? currentJob.instagram_metadata.hashtags.join(" ") : "",
+              thumbnail_prompt: "",
+              thumbnail_title: null,
+              thumbnail_template: "custom",
+              thumbnail_color: "preserve",
+              selected_thumbnail_id: null,
+            }}
+            onClose={() => setPostProcessingAsset(null)}
+          />}
         </section>
       </div>
 

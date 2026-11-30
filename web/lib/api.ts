@@ -741,3 +741,79 @@ export function deleteFailedRenderAttempts({ jobId, attemptId }: { jobId: string
 export function getRenderAttempts(): Promise<{ items: RenderAttempt[]; total: number }> {
   return request<{ items: RenderAttempt[]; total: number }>("/api/v1/render-attempts");
 }
+
+export type VideoPostProcessingEdit = {
+  title: string;
+  description: string;
+  tags: string;
+  thumbnail_prompt: string;
+  thumbnail_title: string | null;
+  thumbnail_template: "custom" | "bold" | "editorial" | "cinematic" | "minimal" | "split" | "lifestyle" | "banner" | "amanda_banner" | "amanda_panel";
+  thumbnail_color: "preserve" | "bright" | "warm" | "studio";
+  selected_thumbnail_id: string | null;
+};
+
+export type VideoPostProcessing = VideoPostProcessingEdit & {
+  saved: boolean;
+  thumbnail_url: string | null;
+  thumbnails: Array<{ id: string; url: string }>;
+  thumbnail_status: "queued" | "generating" | "completed" | "failed" | null;
+  thumbnail_error: string | null;
+};
+
+export function getVideoPostProcessing(assetId: string) {
+  return request<VideoPostProcessing>(`/api/v1/assets/${assetId}/post-processing`);
+}
+
+export function saveVideoPostProcessing(assetId: string, fields: VideoPostProcessingEdit) {
+  return request<VideoPostProcessing>(`/api/v1/assets/${assetId}/post-processing`, {
+    method: "PUT",
+    body: JSON.stringify(fields),
+  });
+}
+
+export function generateVideoThumbnail(
+  assetId: string, fields: VideoPostProcessingEdit, timestamp: number, useFrame: boolean,
+) {
+  return request<VideoPostProcessing>(`/api/v1/assets/${assetId}/thumbnail`, {
+    method: "POST",
+    body: JSON.stringify({ ...fields, timestamp, use_frame: useFrame }),
+  });
+}
+
+
+export function generateVideoPostingText(assetId: string) {
+  return request<{ title: string; description: string; hashtags: string[] }>(
+    `/api/v1/assets/${assetId}/post-processing/generate-text`,
+    { method: "POST" },
+  );
+}
+
+
+export function deleteVideoThumbnails(assetId: string, thumbnailId?: string) {
+  const version = thumbnailId ? `?v=${encodeURIComponent(thumbnailId)}` : "";
+  return request<VideoPostProcessing>(`/api/v1/assets/${assetId}/thumbnail${version}`, {
+    method: "DELETE",
+  });
+}
+
+
+export async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const value = String(reader.result ?? "");
+      resolve(value.includes(",") ? value.split(",")[1] : value);
+    };
+    reader.onerror = () => reject(new Error("The selected file could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function uploadVideoThumbnail(assetId: string, file: File) {
+  if (file.size > 8 * 1024 * 1024) throw new Error("Choose an image under 8 MB.");
+  return request<VideoPostProcessing>(`/api/v1/assets/${assetId}/thumbnail/upload`, {
+    method: "POST",
+    body: JSON.stringify({ content_type: file.type, content_base64: await fileToBase64(file) }),
+  });
+}

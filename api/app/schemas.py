@@ -178,6 +178,53 @@ class JobAudioUpload(BaseModel):
     content_type: str = Field(default="audio/mpeg", min_length=1, max_length=100)
 
 
+class VideoPostProcessingEdit(BaseModel):
+    title: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=12002)
+    tags: str = Field(default="", max_length=2000)
+    thumbnail_prompt: str = Field(default="", max_length=4000)
+    thumbnail_title: str | None = Field(default=None, max_length=200)
+    thumbnail_template: Literal[
+        "custom",
+        "bold",
+        "editorial",
+        "cinematic",
+        "minimal",
+        "split",
+        "lifestyle",
+        "banner",
+        "amanda_banner",
+        "amanda_panel",
+    ] = "custom"
+    thumbnail_color: Literal["preserve", "bright", "warm", "studio"] = "preserve"
+    selected_thumbnail_id: str | None = Field(default=None, max_length=64)
+
+
+class VideoThumbnailRequest(VideoPostProcessingEdit):
+    timestamp: float = Field(default=0, ge=0, le=86400)
+    use_frame: bool = False
+
+
+class VideoThumbnailUpload(BaseModel):
+    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+    content_base64: str = Field(min_length=1, max_length=11_184_812)
+
+
+class VideoThumbnailRead(BaseModel):
+    id: str
+    url: str
+
+
+class VideoPostProcessingRead(VideoPostProcessingEdit):
+    saved: bool = False
+    thumbnail_url: str | None = None
+    thumbnails: list[VideoThumbnailRead] = Field(default_factory=list)
+    thumbnail_status: Literal["queued", "generating", "completed", "failed"] | None = (
+        None
+    )
+    thumbnail_error: str | None = None
+
+
 class JobImageUpload(BaseModel):
     filename: str = Field(min_length=1, max_length=255)
     content_base64: str = Field(min_length=1, max_length=35_000_000)
