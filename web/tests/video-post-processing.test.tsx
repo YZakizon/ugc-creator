@@ -84,6 +84,18 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   fireEvent.click(screen.getByRole("button", { name: "Copy title" }));
   fireEvent.click(screen.getByRole("button", { name: "Copy description" }));
   expect(copy.mock.calls).toEqual([["New title"], ["Description\n\n#tag"]]);
+  await screen.findByText("Description copied.");
+  copy.mockRejectedValueOnce(new Error("Clipboard API unavailable"));
+  const fallbackCopy = vi.fn(() => {
+    const field = screen.getByLabelText<HTMLTextAreaElement>("Description");
+    expect(document.activeElement).toBe(field);
+    expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe("Description\n\n#tag");
+    return true;
+  });
+  Object.defineProperty(document, "execCommand", { configurable: true, value: fallbackCopy });
+  fireEvent.click(screen.getByRole("button", { name: "Copy description" }));
+  await waitFor(() => expect(fallbackCopy).toHaveBeenCalledWith("copy"));
+  Reflect.deleteProperty(document, "execCommand");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(requests[0]).toMatchObject({ method: "PUT", body: { title: "New title" } }));
   await screen.findByText("Saved.");

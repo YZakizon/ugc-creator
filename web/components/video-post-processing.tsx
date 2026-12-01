@@ -114,6 +114,8 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
   }));
   const [feedback, setFeedback] = useState("");
   const video = useRef<HTMLVideoElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const [frameReady, setFrameReady] = useState(false);
   const [videoDimensions, setVideoDimensions] = useState("");
   const save = useMutation({
@@ -163,25 +165,41 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
     setFeedback("");
   }
 
-  async function copyText(value: string, label: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setFeedback(`${label} copied.`);
-    } catch {
-      setFeedback("Clipboard access is unavailable.");
+  async function copyField(field: HTMLInputElement | HTMLTextAreaElement | null, label: string) {
+    if (!field) return;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(field.value);
+        setFeedback(`${label} copied.`);
+        return;
+      } catch {
+        // Some browser sessions deny Clipboard API access.
+      }
     }
+
+    field.focus();
+    field.select();
+    try {
+      if (document.execCommand?.("copy")) {
+        setFeedback(`${label} copied.`);
+        return;
+      }
+    } catch {
+      // The selection is still available for a manual copy.
+    }
+    setFeedback(`${label} selected. Use your browser’s Copy command.`);
   }
 
   return <div className="video-post-processing-editor">
     <div className="video-post-processing-columns">
       <section className="video-post-processing-section" aria-label="Posting text">
         <div className="video-post-processing-copy-field">
-          <label className="field-label">Video title<input maxLength={200} value={fields.title} disabled={generateText.isPending} onChange={(event) => edit("title", event.target.value)} /></label>
-          <CopyFieldButton label="Copy title" disabled={!fields.title.trim()} onClick={() => void copyText(fields.title, "Title")} />
+          <label className="field-label">Video title<input ref={titleInput} maxLength={200} value={fields.title} disabled={generateText.isPending} onChange={(event) => edit("title", event.target.value)} /></label>
+          <CopyFieldButton label="Copy title" disabled={!fields.title.trim()} onClick={() => void copyField(titleInput.current, "Title")} />
         </div>
         <div className="video-post-processing-copy-field">
-          <label className="field-label">Description<textarea rows={7} maxLength={12002} value={fields.description} disabled={generateText.isPending} onChange={(event) => edit("description", event.target.value)} /></label>
-          <CopyFieldButton label="Copy description" disabled={!fields.description.trim()} onClick={() => void copyText(fields.description, "Description")} />
+          <label className="field-label">Description<textarea ref={descriptionInput} rows={7} maxLength={12002} value={fields.description} disabled={generateText.isPending} onChange={(event) => edit("description", event.target.value)} /></label>
+          <CopyFieldButton label="Copy description" disabled={!fields.description.trim()} onClick={() => void copyField(descriptionInput.current, "Description")} />
         </div>
         <div className="video-post-processing-actions">
           <button type="button" className="button button-secondary" disabled={generateText.isPending || save.isPending || generate.isPending} onClick={() => { setFeedback(""); generateText.mutate(); }}>{generateText.isPending ? "Generating posting text…" : "Generate posting text"}</button>
