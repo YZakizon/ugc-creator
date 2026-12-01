@@ -286,3 +286,24 @@ def test_image_provider_requests_source_orientation(monkeypatch, dimensions, siz
 
     monkeypatch.setattr(httpx, "post", post)
     assert edit_thumbnail(image, "A sample headline", dimensions) == image
+
+
+@pytest.mark.parametrize(
+    ("orientation", "expected"),
+    [
+        ("auto", (704, 1280)),
+        ("16:9", (1280, 720)),
+        ("9:16", (720, 1280)),
+        ("3:4", (960, 1280)),
+        ("1:1", (1280, 1280)),
+    ],
+)
+def test_thumbnail_screen_ratios(orientation, expected):
+    from struct import pack
+
+    frame = b"\x89PNG\r\n\x1a\n" + bytes(8) + pack(">II", 704, 1280)
+    assert thumbnail_frame_size(frame, orientation) == expected
+    assert (
+        VideoThumbnailRequest(thumbnail_orientation=orientation).thumbnail_orientation
+        == orientation
+    )

@@ -749,7 +749,7 @@ export type VideoPostProcessingEdit = {
   thumbnail_prompt: string;
   thumbnail_title: string | null;
   thumbnail_template: "custom" | "bold" | "editorial" | "cinematic" | "minimal" | "split" | "lifestyle" | "banner" | "amanda_banner" | "amanda_panel";
-  thumbnail_orientation: "auto" | "landscape" | "portrait";
+  thumbnail_orientation: "auto" | "16:9" | "9:16" | "3:4" | "1:1" | "landscape" | "portrait";
   thumbnail_color: "preserve" | "bright" | "warm" | "studio";
   selected_thumbnail_id: string | null;
 };

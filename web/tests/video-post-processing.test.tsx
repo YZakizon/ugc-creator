@@ -121,12 +121,15 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   fireEvent.click(reference);
   expect(reference).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByLabelText("Screen ratio")).toHaveValue("auto");
-  fireEvent.change(screen.getByLabelText("Screen ratio"), { target: { value: "landscape" } });
+  for (const ratio of ["16:9", "9:16", "3:4", "1:1"]) {
+    expect(screen.getByRole("option", { name: new RegExp(ratio) })).toBeInTheDocument();
+  }
+  fireEvent.change(screen.getByLabelText("Screen ratio"), { target: { value: "3:4" } });
   expect(screen.getByLabelText("Color preset")).toHaveValue("preserve");
   fireEvent.change(screen.getByLabelText("Color preset"), { target: { value: "studio" } });
   fireEvent.change(screen.getByLabelText("Thumbnail prompt"), { target: { value: "Brighten the background" } });
   fireEvent.click(screen.getByRole("button", { name: "Generate thumbnail" }));
-  await waitFor(() => expect(requests[2]).toMatchObject({ method: "POST", body: { thumbnail_prompt: "Brighten the background", thumbnail_title: "Custom cover title", thumbnail_template: "amanda_banner", thumbnail_color: "studio", thumbnail_orientation: "landscape", selected_thumbnail_id: "frame-1", use_frame: false } }));
+  await waitFor(() => expect(requests[2]).toMatchObject({ method: "POST", body: { thumbnail_prompt: "Brighten the background", thumbnail_title: "Custom cover title", thumbnail_template: "amanda_banner", thumbnail_color: "studio", thumbnail_orientation: "3:4", selected_thumbnail_id: "frame-1", use_frame: false } }));
   const first = await screen.findByRole("link", { name: "Download thumbnail 1" });
   const second = await screen.findByRole("link", { name: "Download thumbnail 2" });
   expect(first).toHaveAttribute("href", "/api/v1/assets/video-1/thumbnail?v=frame-1&download=true");

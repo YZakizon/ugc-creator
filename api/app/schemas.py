@@ -178,6 +178,11 @@ class JobAudioUpload(BaseModel):
     content_type: str = Field(default="audio/mpeg", min_length=1, max_length=100)
 
 
+ThumbnailOrientation = Literal[
+    "auto", "16:9", "9:16", "3:4", "1:1", "landscape", "portrait"
+]
+
+
 class VideoPostProcessingEdit(BaseModel):
     title: str = Field(default="", max_length=200)
     description: str = Field(default="", max_length=12002)
@@ -196,7 +201,7 @@ class VideoPostProcessingEdit(BaseModel):
         "amanda_banner",
         "amanda_panel",
     ] = "custom"
-    thumbnail_orientation: Literal["auto", "landscape", "portrait"] = "auto"
+    thumbnail_orientation: ThumbnailOrientation = "auto"
     thumbnail_color: Literal["preserve", "bright", "warm", "studio"] = "preserve"
     selected_thumbnail_id: str | None = Field(default=None, max_length=64)
 
@@ -208,7 +213,7 @@ class VideoThumbnailRequest(VideoPostProcessingEdit):
 
 class VideoThumbnailUpload(BaseModel):
     filename: str | None = Field(default=None, max_length=255)
-    thumbnail_orientation: Literal["auto", "landscape", "portrait"] = "auto"
+    thumbnail_orientation: ThumbnailOrientation = "auto"
     content_type: Literal["image/png", "image/jpeg", "image/webp"]
     content_base64: str = Field(min_length=1, max_length=11_184_812)
 

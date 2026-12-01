@@ -93,6 +93,12 @@ def thumbnail_frame_size(frame: bytes, orientation: object = "auto") -> tuple[in
     if len(frame) < 24 or not frame.startswith(b"\x89PNG\r\n\x1a\n"):
         raise MediaProcessingError("Could not determine the video frame size.")
     width, height = unpack(">II", frame[16:24])
+    ratios = {"16:9": (16, 9), "9:16": (9, 16), "3:4": (3, 4), "1:1": (1, 1)}
+    ratio = ratios.get(orientation) if isinstance(orientation, str) else None
+    if ratio is not None:
+        ratio_width, ratio_height = ratio
+        multiplier = max(1, max(width, height) // max(ratio))
+        return ratio_width * multiplier, ratio_height * multiplier
     if width == height and orientation in ("landscape", "portrait"):
         short_side = max(1, round(width * 9 / 16))
         return (

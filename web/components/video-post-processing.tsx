@@ -209,8 +209,12 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
         <label className="field-label">Screen ratio
           <select value={fields.thumbnail_orientation} onChange={(event) => edit("thumbnail_orientation", event.target.value as VideoPostProcessingEdit["thumbnail_orientation"])}>
             <option value="auto">Match video{videoDimensions ? ` (${videoDimensions})` : ""}</option>
-            <option value="landscape">Wide</option>
-            <option value="portrait">Vertical</option>
+            <option value="16:9">16:9 · Wide</option>
+            <option value="9:16">9:16 · Vertical</option>
+            <option value="3:4">3:4 · Portrait</option>
+            <option value="1:1">1:1 · Square</option>
+            {fields.thumbnail_orientation === "landscape" && <option value="landscape">Wide (video ratio)</option>}
+            {fields.thumbnail_orientation === "portrait" && <option value="portrait">Vertical (video ratio)</option>}
           </select>
         </label>
         <label className="field-label">Color preset
