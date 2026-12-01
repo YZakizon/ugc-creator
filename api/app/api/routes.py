@@ -12,10 +12,13 @@ from typing import cast
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from kombu.exceptions import OperationalError
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.types import Receive, Scope, Send
 
 from app.core.content_prompts import (
     DEFAULT_CONTENT_PROMPT_TEMPLATE,
@@ -957,70 +960,108 @@ def download_asset(
     )
 
 
+class _VideoExportResponse(StreamingResponse):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        cleanup, self.background = self.background, None
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            if cleanup is not None:
+                await cleanup()
+
+
 @router.get("/assets/{asset_id}/download-1080p")
 async def download_full_hd_video(
     asset_id: UUID,
+    request: Request,
     repo: RenderExecutionRepository = Depends(render_repository),
 ) -> StreamingResponse:
     asset = await run_in_threadpool(repo.get_asset, asset_id)
     if asset is None or asset.kind != "video":
         raise HTTPException(status_code=404, detail="Video asset not found")
+
+    capacity: asyncio.BoundedSemaphore = request.app.state.video_export_capacity
+    if capacity.locked():
+        raise HTTPException(
+            status_code=503,
+            detail="A 1080p export is already running. Try again when it finishes.",
+            headers={"Retry-After": "15"},
+        )
+    await capacity.acquire()
+    process: asyncio.subprocess.Process | None = None
+    deadline: asyncio.TimerHandle | None = None
+    released = False
+
+    def kill_encoder() -> None:
+        if process is not None and process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
+    async def stop_encoder() -> None:
+        nonlocal released
+        if released:
+            return
+        released = True
+        with anyio.CancelScope(shield=True):
+            if deadline is not None:
+                deadline.cancel()
+            if process is not None:
+                kill_encoder()
+                await process.communicate()
+            capacity.release()
+
     try:
         source = await run_in_threadpool(
             LocalStorageProvider().get_path, asset.object_key
         )
         command = await run_in_threadpool(full_hd_video_command, source)
-        process = await asyncio.create_subprocess_exec(
-            *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
-        )
-    except StorageError as exc:
-        raise HTTPException(
-            status_code=503, detail="Video asset is unavailable"
-        ) from exc
-    except (OSError, MediaProcessingError) as exc:
-        raise HTTPException(
-            status_code=422, detail="Video could not be converted"
-        ) from exc
-
-    async def stop_encoder() -> None:
-        if process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-        await process.communicate()
-
-    stdout = process.stdout
-    assert stdout is not None
-    try:
+        with anyio.CancelScope(shield=True):
+            encoder = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+        process = encoder
+        deadline = asyncio.get_running_loop().call_later(300, kill_encoder)
+        stdout = encoder.stdout
+        assert stdout is not None
         first_chunk = await asyncio.wait_for(stdout.read(65536), timeout=60)
-    except TimeoutError as exc:
+        if not first_chunk:
+            raise MediaProcessingError("Video conversion produced no output")
+    except BaseException as exc:
         await stop_encoder()
-        raise HTTPException(
-            status_code=504, detail="Video conversion timed out"
-        ) from exc
-    except asyncio.CancelledError:
-        await stop_encoder()
+        if isinstance(exc, StorageError):
+            raise HTTPException(
+                status_code=503, detail="Video asset is unavailable"
+            ) from exc
+        if isinstance(exc, TimeoutError):
+            raise HTTPException(
+                status_code=504, detail="Video conversion timed out"
+            ) from exc
+        if isinstance(exc, (OSError, MediaProcessingError)):
+            raise HTTPException(
+                status_code=422, detail="Video could not be converted"
+            ) from exc
         raise
-    if not first_chunk:
-        await stop_encoder()
-        raise HTTPException(status_code=422, detail="Video could not be converted")
 
     async def stream_video() -> AsyncIterator[bytes]:
         try:
             yield first_chunk
             while chunk := await asyncio.wait_for(stdout.read(65536), timeout=120):
                 yield chunk
-            if await process.wait():
+            if await encoder.wait():
                 raise MediaProcessingError("Video conversion did not complete")
         finally:
             await stop_encoder()
 
     filename = f"{PurePath(asset.filename).stem}-1080p.mp4"
     disposition = f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
-    return StreamingResponse(
+    return _VideoExportResponse(
         stream_video(),
         media_type="video/mp4",
+        background=BackgroundTask(stop_encoder),
         headers={
             "Content-Disposition": disposition,
             "Cache-Control": "no-store",

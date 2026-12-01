@@ -1,10 +1,13 @@
+import asyncio
 import json
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
 from app.api.routes import download_full_hd_video
 from app.services.media_service import full_hd_video_command
@@ -53,11 +56,16 @@ async def test_video_export_uses_oriented_full_hd_and_mono(
     asset = SimpleNamespace(kind="video", object_key=source.name, filename="clip.mp4")
     repo = SimpleNamespace(get_asset=lambda _: asset)
 
-    response = await download_full_hd_video(uuid4(), repo=repo)
+    capacity = asyncio.BoundedSemaphore(1)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(video_export_capacity=capacity))
+    )
+    response = await download_full_hd_video(uuid4(), request, repo=repo)
     output = tmp_path / "output.mp4"
     with output.open("wb") as file:
         async for chunk in response.body_iterator:
             file.write(chunk)
+    assert not capacity.locked()
 
     info = json.loads(
         subprocess.check_output(
@@ -79,3 +87,62 @@ async def test_video_export_uses_oriented_full_hd_and_mono(
     assert "comment" not in info["format"]["tags"]
     assert response.headers["content-disposition"].endswith("clip-1080p.mp4")
     assert "-af" not in full_hd_video_command(source)
+
+
+@pytest.mark.asyncio
+async def test_video_export_rejects_overlap_and_releases_slot_on_disconnect(
+    tmp_path, monkeypatch
+):
+    source = tmp_path / "source.mp4"
+    source.touch()
+    monkeypatch.setenv("MEDIA_STORAGE_ROOT", str(tmp_path))
+    repo = SimpleNamespace(
+        get_asset=lambda _: SimpleNamespace(
+            kind="video",
+            object_key=source.name,
+            filename="clip.mp4",
+        )
+    )
+    capacity = asyncio.BoundedSemaphore(1)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(video_export_capacity=capacity))
+    )
+    monkeypatch.setattr(
+        "app.api.routes.full_hd_video_command",
+        lambda _: [
+            sys.executable,
+            "-u",
+            "-c",
+            "import time; print('header'); time.sleep(60)",
+        ],
+    )
+    spawn = asyncio.create_subprocess_exec
+    processes = []
+
+    async def track_process(*args, **kwargs):
+        process = await spawn(*args, **kwargs)
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr("app.api.routes.asyncio.create_subprocess_exec", track_process)
+    response = await download_full_hd_video(uuid4(), request, repo=repo)
+    with pytest.raises(HTTPException) as busy:
+        await download_full_hd_video(uuid4(), request, repo=repo)
+    assert busy.value.status_code == 503
+    assert busy.value.headers == {"Retry-After": "15"}
+    assert len(processes) == 1
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(_message):
+        pass
+
+    await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+    assert processes[0].returncode is not None
+    assert not capacity.locked()
+
+    response = await download_full_hd_video(uuid4(), request, repo=repo)
+    await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+    assert len(processes) == 2
+    assert not capacity.locked()

@@ -31,6 +31,7 @@ async def recover_queued_renders(repo: RenderExecutionRepository) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.video_export_capacity = asyncio.BoundedSemaphore(1)
     sanity = build_startup_sanity_report()
     for warning in sanity["warnings"]:
         logger.warning("Startup sanity check: %s", warning)

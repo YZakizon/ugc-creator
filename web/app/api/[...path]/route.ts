@@ -28,7 +28,7 @@ async function proxy(request: NextRequest, path: string[]) {
   const responseHeaders = new Headers({
     "content-type": response.headers.get("content-type") ?? "application/json",
   });
-  for (const name of ["content-disposition", "cache-control"]) {
+  for (const name of ["content-disposition", "cache-control", "retry-after"]) {
     const value = response.headers.get(name);
     if (value) responseHeaders.set(name, value);
   }

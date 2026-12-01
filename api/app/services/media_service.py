@@ -237,6 +237,8 @@ def full_hd_video_command(source: Path) -> list[str]:
         "-1",
         "-map_chapters",
         "-1",
+        "-filter_threads",
+        "1",
         "-vf",
         (
             f"scale='min({width},trunc({height}*dar/2)*2)':"
@@ -245,6 +247,8 @@ def full_hd_video_command(source: Path) -> list[str]:
         ),
         "-c:v",
         "libx264",
+        "-threads:v",
+        "2",
         "-preset",
         "slow",
         "-crf",
