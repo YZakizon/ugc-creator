@@ -1846,6 +1846,14 @@ Append decisions here as implementation clarifies unknowns.
 - Speech generation can run alongside a Created Video render with snapshotted
   inputs. Audio deletion stays locked until all active renders finish.
 
+- Completed outputs have per-video post-processing for editable posting text
+  and thumbnail prompts. An LLM can draft titles, descriptions, and hashtags
+  from the rendered video context. FFmpeg captures the selected frame for the
+  thumbnail, and generated thumbnails use the editable thumbnail headline. Each
+  result is kept in a carousel with its own download. Uploaded reference images
+  and generated thumbnails are fitted to the rendered video’s aspect ratio. Thumbnail requests are queued with a durable
+  claim, and PNG files use media storage.
+
 ## 40.9 ElevenLabs model controls and voice samples
 
 - Voice Profiles and Create Video expose Multilingual v2, Turbo v2.5, v3, v4,

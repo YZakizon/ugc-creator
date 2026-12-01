@@ -9,6 +9,12 @@ class PlatformMetadata(BaseModel):
     hashtags: list[str] = Field(min_length=1, max_length=20)
 
 
+class VideoPostingText(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=10000)
+    hashtags: list[str] = Field(min_length=1, max_length=10)
+
+
 class UGCContent(BaseModel):
     speech_script: str = Field(min_length=1)
     hook: str = Field(min_length=1)
