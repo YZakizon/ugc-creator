@@ -171,3 +171,97 @@ def prepare_thumbnail_image(
     if not result.stdout:
         raise MediaProcessingError("Could not fit the image to the video frame.")
     return result.stdout
+
+
+def full_hd_video_command(source: Path) -> list[str]:
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height,sample_aspect_ratio:stream_side_data=rotation",
+                "-of",
+                "json",
+                str(source),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        stream = json.loads(result.stdout)["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+        sar = stream.get("sample_aspect_ratio")
+        if sar and sar not in {"N/A", "0:1"}:
+            numerator, denominator = map(int, sar.split(":"))
+            width *= numerator
+            height *= denominator
+        rotation = next(
+            (
+                side["rotation"]
+                for side in stream.get("side_data_list", [])
+                if "rotation" in side
+            ),
+            0,
+        )
+        if rotation % 180 == 90:
+            width, height = height, width
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+    ) as exc:
+        raise MediaProcessingError("Video dimensions could not be measured.") from exc
+
+    width, height = (1080, 1920) if height > width else (1920, 1080)
+    return [
+        "ffmpeg",
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-i",
+        str(source),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-vf",
+        (
+            f"scale='min({width},trunc({height}*dar/2)*2)':"
+            f"'min({height},trunc({width}/dar/2)*2)':flags=lanczos,"
+            f"setsar=1,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        ),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "slow",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ac",
+        "1",
+        "-movflags",
+        "+frag_keyframe+empty_moov+default_base_moof",
+        "-frag_duration",
+        "1000000",
+        "-f",
+        "mp4",
+        "pipe:1",
+    ]

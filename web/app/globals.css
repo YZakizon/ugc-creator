@@ -681,6 +681,7 @@ h1 span { color: #f1ab4e; font-size: .7em; vertical-align: top; }
 .create-video-video { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .create-video-video video { max-height: 170px; border-radius: 10px; background: #111; }
 .create-video-video-actions { display: grid; gap: 6px; }
+.create-video-hd-download { font-size: 10px; font-weight: 700; }
 .created-video-sidebar { display: grid; gap: 7px; margin: 18px 0; padding: 12px; border: 1px solid #ebeaf3; border-radius: 16px; background: #fbfbfe; }
 .created-video-sidebar-heading { display: flex; align-items: center; justify-content: space-between; color: #777887; font-size: 11px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
 .created-video-sidebar-heading a { color: #5e49d5; text-decoration: none; }

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PUT } from "../app/api/[...path]/route";
+import { GET, PUT } from "../app/api/[...path]/route";
 
 describe("API proxy", () => {
   afterEach(() => {
@@ -35,4 +35,17 @@ describe("API proxy", () => {
     expect(new TextDecoder().decode(forwardedRequest?.body as ArrayBuffer)).toBe(payload);
     expect(response.status).toBe(200);
   });
+  it("forwards the 1080p attachment filename and streams the body", async () => {
+    const disposition = "attachment; filename*=UTF-8''clip-1080p.mp4";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("mp4", {
+      headers: { "content-type": "video/mp4", "content-disposition": disposition },
+    }));
+    const request = new NextRequest("http://localhost/api/v1/assets/asset-id/download-1080p");
+    const response = await GET(request, {
+      params: { path: ["v1", "assets", "asset-id", "download-1080p"] },
+    });
+    expect(response.headers.get("content-disposition")).toBe(disposition);
+    expect(await response.text()).toBe("mp4");
+  });
+
 });

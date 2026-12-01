@@ -479,6 +479,8 @@ describe("CreateVideoPanel", () => {
       expect(download).toHaveAttribute("href", asset.download_url);
       expect(download).toHaveAttribute("download", asset.filename);
     }
+    expect(screen.getByRole("link", { name: `Download 1080p video ${videoAsset.filename}` }))
+      .toHaveAttribute("href", `${videoAsset.download_url}-1080p`);
     const deleteVideoButton = await screen.findByRole("button", { name: "Delete created-video_content1_0001-video.mp4" });
     expect(deleteVideoButton.closest("article")).toHaveTextContent("elapsed 1m 30s");
     fireEvent.click(await screen.findByRole("button", { name: "Delete created-video_content1_0001-audio.mp3" }));

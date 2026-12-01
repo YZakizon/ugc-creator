@@ -24,13 +24,17 @@ class LocalStorageProvider:
         object_path.write_bytes(content)
         return key
 
-    def get(self, key: str) -> bytes:
+    def get_path(self, key: str) -> Path:
         object_path = (self.root / key).resolve()
-        root = self.root.resolve()
-        if object_path != root and root not in object_path.parents:
+        if self.root.resolve() not in object_path.parents:
             raise StorageError("Storage object key escapes the configured media root")
+        if not object_path.is_file():
+            raise StorageError("Stored media is unavailable")
+        return object_path
+
+    def get(self, key: str) -> bytes:
         try:
-            return object_path.read_bytes()
+            return self.get_path(key).read_bytes()
         except OSError as exc:
             raise StorageError("Stored media is unavailable") from exc
 

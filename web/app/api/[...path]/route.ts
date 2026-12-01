@@ -21,14 +21,20 @@ async function proxy(request: NextRequest, path: string[]) {
     method: request.method,
     headers,
     body,
+    signal: request.signal,
     cache: "no-store",
   });
 
+  const responseHeaders = new Headers({
+    "content-type": response.headers.get("content-type") ?? "application/json",
+  });
+  for (const name of ["content-disposition", "cache-control"]) {
+    const value = response.headers.get(name);
+    if (value) responseHeaders.set(name, value);
+  }
   return new NextResponse(response.body, {
     status: response.status,
-    headers: {
-      "content-type": response.headers.get("content-type") ?? "application/json",
-    },
+    headers: responseHeaders,
   });
 }
 
