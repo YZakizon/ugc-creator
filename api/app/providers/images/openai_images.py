@@ -49,6 +49,10 @@ def edit_thumbnail(image: bytes, prompt: str, dimensions: tuple[int, int]) -> by
         content = base64.b64decode(
             response.json()["data"][0]["b64_json"], validate=True
         )
+    except httpx.TimeoutException as exc:
+        raise ThumbnailEditError(
+            "OpenAI timed out while generating the thumbnail."
+        ) from exc
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError) as exc:
         raise ThumbnailEditError("Thumbnail editing failed. Try again.") from exc
     if not content.startswith(b"\x89PNG\r\n\x1a\n"):

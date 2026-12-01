@@ -65,17 +65,15 @@ def generate_video_thumbnail(
         return
     history = thumbnail_keys(claimed)
     reference_id = claimed.get("thumbnail_reference_id")
-    previous_key = (
-        next((key for key in history if PurePath(key).stem == reference_id), None)
-        if reference_id
-        else (history[-1] if history else None)
+    reference_key = next(
+        (key for key in history if PurePath(key).stem == reference_id), None
     )
     output_key = f"video-thumbnails/{asset_uuid}/{request_id}.png"
     try:
         video = storage.get(asset.object_key)
-        if prompt and isinstance(previous_key, str):
+        if prompt and isinstance(reference_key, str):
             frame = capture_video_frame(video, 0)
-            image = storage.get(previous_key)
+            image = storage.get(reference_key)
         else:
             frame = capture_video_frame(video, timestamp)
             image = frame

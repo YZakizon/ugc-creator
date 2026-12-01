@@ -26,6 +26,7 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
     ...defaults, saved: false, thumbnail_url: null as string | null,
     thumbnail_status: null as string | null, thumbnail_error: null,
     thumbnails: [] as Array<{ id: string; url: string; filename?: string }>,
+    selected_thumbnail_id: null as string | null,
   };
   const requests: Array<{ method: string; body: Record<string, unknown> }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -56,14 +57,15 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
     }
     return new Response(JSON.stringify(stored));
   });
-  render(<Providers><VideoPostProcessingDialog
+  function renderEditor() { return render(<Providers><VideoPostProcessingDialog
     asset={{
       id: "video-1", job_id: "job", kind: "video", filename: "video.mp4",
       content_type: "video/mp4", size_bytes: 1, generation_metadata: null,
       download_url: "/api/v1/assets/video-1/download", created_at: "",
     }}
     defaults={defaults} onClose={() => {}}
-  /></Providers>);
+  /></Providers>); }
+  const editor = renderEditor();
 
   const dialog = screen.getByRole("dialog", { name: "Post-processing" });
   vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width: 600, height: 500 }));
@@ -155,4 +157,10 @@ it("edits, copies, saves and generates a thumbnail from the scrubbed video frame
   fireEvent.click(screen.getByRole("button", { name: "Generate thumbnail" }));
   expect(await screen.findByRole("button", { name: "Preview thumbnail 2" })).toBeVisible();
   expect(screen.getByText("cover.png")).toBeVisible();
+  editor.unmount();
+  stored.saved = false;
+  stored.selected_thumbnail_id = "uploaded";
+  renderEditor();
+  expect(await screen.findByText("cover.png")).toBeVisible();
+  expect(screen.getByLabelText("Video title")).toHaveValue("Default");
 });

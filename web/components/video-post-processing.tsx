@@ -98,17 +98,20 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
   const queryClient = useQueryClient();
   const queryKey = ["video-post-processing", asset.id];
   const current = initial;
-  const [fields, setFields] = useState<VideoPostProcessingEdit>(() => initial.saved ? {
-    title: initial.title,
-    description: combinedDescription(initial.description, initial.tags),
-    tags: "",
-    thumbnail_prompt: initial.thumbnail_prompt,
-    thumbnail_title: initial.thumbnail_title,
-    thumbnail_template: initial.thumbnail_template ?? "custom",
-    thumbnail_color: initial.thumbnail_color ?? "preserve",
-    thumbnail_orientation: initial.thumbnail_orientation ?? "auto",
+  const [fields, setFields] = useState<VideoPostProcessingEdit>(() => ({
+    ...defaults,
+    ...(initial.saved ? {
+      title: initial.title,
+      description: combinedDescription(initial.description, initial.tags),
+      tags: "",
+      thumbnail_prompt: initial.thumbnail_prompt,
+      thumbnail_title: initial.thumbnail_title,
+      thumbnail_template: initial.thumbnail_template ?? "custom",
+      thumbnail_color: initial.thumbnail_color ?? "preserve",
+      thumbnail_orientation: initial.thumbnail_orientation ?? "auto",
+    } : { description: combinedDescription(defaults.description, defaults.tags), tags: "" }),
     selected_thumbnail_id: initial.selected_thumbnail_id ?? null,
-  } : { ...defaults, description: combinedDescription(defaults.description, defaults.tags), tags: "" });
+  }));
   const [feedback, setFeedback] = useState("");
   const video = useRef<HTMLVideoElement>(null);
   const [frameReady, setFrameReady] = useState(false);
@@ -228,7 +231,7 @@ function PostProcessingEditor({ asset, initial, defaults }: Omit<Props, "onClose
         <label className="field-label">Thumbnail prompt<textarea rows={3} maxLength={4000} value={fields.thumbnail_prompt} onChange={(event) => edit("thumbnail_prompt", event.target.value)} /></label>
         <small className="field-hint">Generate uses OpenAI to create a thumbnail with this title.</small>
         <button type="button" className="button button-primary" disabled={busy || save.isPending || generateText.isPending || remove.isPending || upload.isPending || !thumbnailTitle.trim()} onClick={() => { setFeedback(""); generate.mutate(false); }}>Generate thumbnail</button>
-        {busy && <p role="status">Generating thumbnail…</p>}
+        {busy && <p role="status">{current.thumbnail_status === "generating" ? "Generating thumbnail…" : "Thumbnail queued…"}</p>}
         {thumbnails.length > 0 && <ThumbnailCarousel
           thumbnails={thumbnails}
           filename={asset.filename}

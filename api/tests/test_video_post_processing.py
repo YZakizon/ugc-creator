@@ -229,6 +229,26 @@ def test_video_post_processing_captures_frame_and_edits_it(
     assert updated.selected_thumbnail_id == uploaded.selected_thumbnail_id
     assert updated.thumbnails[0].filename == "uploaded-reference.png"
 
+    captures = []
+
+    def capture(_video: bytes, timestamp: float) -> bytes:
+        captures.append(timestamp)
+        return screenshot
+
+    def edit_frame(image: bytes, _prompt: str, _dimensions: tuple[int, int]) -> bytes:
+        assert image == screenshot
+        assert image != uploaded_bytes
+        return image
+
+    monkeypatch.setattr(thumbnail_tasks, "capture_video_frame", capture)
+    monkeypatch.setattr(thumbnail_tasks, "edit_thumbnail", edit_frame)
+    queue_video_thumbnail(
+        asset_id, VideoThumbnailRequest(**draft.model_dump(), timestamp=0.5), repo
+    )
+    thumbnail_tasks.generate_video_thumbnail.run(*queued.pop())
+    assert captures == [0.5]
+    assert get_video_post_processing(asset_id, repo).thumbnail_status == "completed"
+
 
 @pytest.mark.asyncio
 async def test_posting_text_uses_structured_output_and_video_context():
